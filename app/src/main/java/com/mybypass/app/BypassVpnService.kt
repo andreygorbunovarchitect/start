@@ -22,7 +22,6 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
-import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -31,13 +30,9 @@ class BypassVpnService : VpnService() {
 
     private val executor = Executors.newSingleThreadExecutor()
     private val commandGen = AtomicInteger(0)
-    private var watchdog: ScheduledExecutorService? = null
     private var tunInterface: ParcelFileDescriptor? = null
     private var xrayProcess: Process? = null
     private var tproxyStarted = false
-    @Volatile
-    private var currentActiveNode: TestedNode? = null
-    private var consecutiveWatchdogFails = 0
 
     override fun onCreate() {
         super.onCreate()
@@ -53,23 +48,22 @@ class BypassVpnService : VpnService() {
                 ServerScanner.cancelScan()
                 val rawUri = intent.getStringExtra(EXTRA_VLESS_URI).orEmpty()
                 val skipCheck = intent.getBooleanExtra(EXTRA_SKIP_CHECK, false)
-                val blockIpv6 = intent.getBooleanExtra(EXTRA_BLOCK_IPV6, false)
 
-                if (!ensureForeground("Проверка и подключение потоков...")) return START_NOT_STICKY
+                if (!ensureForeground("Подключение к серверу...")) return START_NOT_STICKY
                 isAutoSearching = true
-                searchStatusText = "Проверка потоков..."
+                searchStatusText = "Подключение..."
                 notifyState(applicationContext)
 
                 executor.execute {
                     if (gen != commandGen.get()) return@execute
-                    handleStartWithPrecheck(gen, rawUri, skipCheck, blockIpv6)
+                    handleStart(gen, rawUri, skipCheck)
                 }
             }
 
             ACTION_AUTO_CONNECT -> {
-                if (!ensureForeground("Автоподбор потоков...")) return START_NOT_STICKY
+                if (!ensureForeground("Подключение...")) return START_NOT_STICKY
                 isAutoSearching = true
-                searchStatusText = "Проверка потоков..."
+                searchStatusText = "Проверка сервера..."
                 notifyState(applicationContext)
 
                 executor.execute {
@@ -81,7 +75,7 @@ class BypassVpnService : VpnService() {
             ACTION_RESCAN_AND_CONNECT -> {
                 if (!ensureForeground("Поиск серверов...")) return START_NOT_STICKY
                 isAutoSearching = true
-                searchStatusText = "Загрузка баз..."
+                searchStatusText = "Загрузка списков..."
                 notifyState(applicationContext)
 
                 executor.execute {
@@ -102,151 +96,7 @@ class BypassVpnService : VpnService() {
         return START_STICKY
     }
 
-    private fun startWatchdog(blockIpv6: Boolean) {
-        stopWatchdog()
-        consecutiveWatchdogFails = 0
-        val sched = Executors.newSingleThreadScheduledExecutor()
-        watchdog = sched
-        sched.scheduleWithFixedDelay({
-            try {
-                if (!isRunning || isAutoSearching) return@scheduleWithFixedDelay
-                val active = currentActiveNode ?: return@scheduleWithFixedDelay
-                val ping = ServerScanner.quickLiveCheckNode(applicationContext, active.node, 10828, timeoutMs = 4500)
-                if (ping > 0) {
-                    consecutiveWatchdogFails = 0
-                    return@scheduleWithFixedDelay
-                }
-
-                consecutiveWatchdogFails++
-                if (consecutiveWatchdogFails < 3) return@scheduleWithFixedDelay
-
-                consecutiveWatchdogFails = 0
-                log("Сторож: поток #1 не отвечает 3 раза подряд -> ищу замену...")
-                val list = ServerScanner.loadWorkingList(applicationContext)
-                val candidates = list
-                    .filter { it.node.rawUri != active.node.rawUri }
-                    .filter { !active.hasGeminiAccess || it.hasGeminiAccess }
-                    .take(5)
-
-                var replacement: TestedNode? = null
-                for (cand in candidates) {
-                    val np = ServerScanner.quickLiveCheckNode(applicationContext, cand.node, 10828, timeoutMs = 3500)
-                    if (np > 0) {
-                        replacement = cand.copy(pingMs = np)
-                        break
-                    }
-                }
-
-                if (replacement != null && isRunning) {
-                    val chosen = replacement
-                    ServerScanner.saveSelectedNode(applicationContext, chosen)
-                    executor.execute {
-                        if (isRunning) {
-                            log("Сторож: переключаю поток #1 на ${chosen.shortTitle()} (${chosen.pingMs}мс)")
-                            stopTunnelInternal(stopService = false)
-                            applyNodeConfig(chosen, blockIpv6)
-                        }
-                    }
-                }
-            } catch (_: Exception) {
-            }
-        }, 75L, 75L, TimeUnit.SECONDS)
-    }
-
-    private fun stopWatchdog() {
-        try {
-            watchdog?.shutdownNow()
-        } catch (_: Exception) {
-        }
-        watchdog = null
-    }
-
-    private fun pickAuxiliaryStreamNodes(
-        primary: VlessNode,
-        needMedia: Boolean,
-        needTg: Boolean
-    ): Pair<VlessNode?, VlessNode?> {
-        if (!needMedia && !needTg) return Pair(null, null)
-
-        val list = ServerScanner.loadWorkingList(applicationContext)
-            .filter { it.node.rawUri != primary.rawUri }
-            .sortedWith(compareByDescending<TestedNode> { it.speedKbps }.thenBy { it.pingMs })
-            .take(4)
-
-        var mediaNode: VlessNode? = null
-        var tgNode: VlessNode? = null
-        var checkPort = 10826
-
-        for (cand in list) {
-            if ((!needMedia || mediaNode != null) && (!needTg || tgNode != null)) break
-            val p = ServerScanner.quickLiveCheckNode(applicationContext, cand.node, checkPort++, timeoutMs = 2500)
-            if (p > 0) {
-                if (needMedia && mediaNode == null) {
-                    mediaNode = cand.node
-                } else if (needTg && tgNode == null) {
-                    tgNode = cand.node
-                }
-            }
-        }
-        return Pair(mediaNode, tgNode)
-    }
-
-    private fun applyNodeConfig(target: TestedNode, blockIpv6: Boolean) {
-        currentActiveNode = target
-        val dpiProfile = ServerScanner.getDpiProfileIndex(applicationContext)
-        val useLocalDpi = ServerScanner.isLocalDpiEnabled(applicationContext) && dpiProfile != 3
-        val tgDirect = ServerScanner.isTgDirectEnabled(applicationContext)
-
-        val (mediaNode, tgNode) = pickAuxiliaryStreamNodes(
-            primary = target.node,
-            needMedia = !useLocalDpi,
-            needTg = !tgDirect
-        )
-
-        var verifiedWarp: WarpAccount? = null
-        if (WarpManager.isWarpEnabled(applicationContext)) {
-            val acc = WarpManager.loadSavedAccount(applicationContext)
-            if (acc != null && WarpManager.verifyWarpOverRelay(applicationContext, target.node, acc, 10829)) {
-                verifiedWarp = acc
-            }
-        }
-
-        val configJson = VlessParser.buildXrayConfig(
-            node = target.node,
-            mediaNode = mediaNode,
-            tgNode = tgNode,
-            warpAccount = verifiedWarp,
-            socksPort = 1080,
-            smartBypass = ServerScanner.isSmartBypassEnabled(applicationContext),
-            splitRu = ServerScanner.isSplitRuEnabled(applicationContext),
-            blockQuic = ServerScanner.isBlockQuicEnabled(applicationContext),
-            useLocalDpi = useLocalDpi,
-            dpiPort = 1081,
-            tgDirect = tgDirect,
-            isTestMode = false
-        )
-        val label = target.shortTitle()
-        updateNotification(label)
-        startTunnel(configJson, label, blockIpv6, useLocalDpi, dpiProfile, mediaNode, tgNode, verifiedWarp != null, tgDirect)
-
-        if (isRunning && WarpManager.isWarpEnabled(applicationContext) && WarpManager.loadSavedAccount(applicationContext) == null) {
-            val genAtStart = commandGen.get()
-            Thread {
-                val created = WarpManager.getOrRegister(applicationContext, 1080)
-                if (created != null && isRunning && genAtStart == commandGen.get()) {
-                    log("Cloudflare WARP зарегистрирован (${created.ipv4}) -> подключаю поверх релея...")
-                    executor.execute {
-                        if (isRunning && genAtStart == commandGen.get()) {
-                            stopTunnelInternal(stopService = false)
-                            applyNodeConfig(target, blockIpv6)
-                        }
-                    }
-                }
-            }.apply { isDaemon = true }.start()
-        }
-    }
-
-    private fun handleStartWithPrecheck(gen: Int, rawUri: String, skipCheck: Boolean, blockIpv6: Boolean) {
+    private fun handleStart(gen: Int, rawUri: String, skipCheck: Boolean) {
         try {
             stopTunnelInternal(stopService = false)
             if (gen != commandGen.get()) return
@@ -255,7 +105,9 @@ class BypassVpnService : VpnService() {
             if (rawUri.isNotBlank() && target?.node?.rawUri != rawUri) {
                 val parsed = VlessParser.parseVlessUri(rawUri, isCuratedSource = true)
                 if (parsed != null) {
-                    target = TestedNode(node = parsed, pingMs = -1L)
+                    val savedMatch = ServerScanner.loadWorkingList(applicationContext)
+                        .firstOrNull { it.node.rawUri == rawUri }
+                    target = savedMatch ?: TestedNode(node = parsed, pingMs = -1L)
                 }
             }
 
@@ -265,30 +117,53 @@ class BypassVpnService : VpnService() {
             }
 
             if (!skipCheck) {
-                searchStatusText = "Проверка ${target.node.name.take(14)}..."
-                updateNotification("Проверка: ${target.node.name.take(24)}")
+                searchStatusText = "Проверка ${target.node.name.take(16)}..."
+                updateNotification(searchStatusText)
                 notifyState(applicationContext)
-                log("Проверка потока #1: ${target.shortTitle()}...")
+                log("Проверка сервера: ${target.shortTitle()}...")
 
-                val livePing = ServerScanner.quickLiveCheckNode(applicationContext, target.node, 10824, timeoutMs = 3000)
+                val livePing = ServerScanner.quickLiveCheckNode(applicationContext, target.node, 10824, timeoutMs = 2800)
                 if (gen != commandGen.get()) return
 
                 if (livePing < 0) {
-                    log("Узел #1 не отвечает -> запускаю свежий автопоиск...")
-                    handleAutoConnect(gen, forceRescan = true)
-                    return
+                    log("Сервер не отвечает. Пробую следующий из списка...")
+                    val savedList = ServerScanner.loadWorkingList(applicationContext)
+                    var replacement: TestedNode? = null
+                    var checked = 0
+                    for (cand in savedList) {
+                        if (gen != commandGen.get()) return
+                        if (cand.node.rawUri == target.node.rawUri) continue
+                        if (checked >= 5) break
+                        checked++
+                        val cp = ServerScanner.quickLiveCheckNode(applicationContext, cand.node, 10824, timeoutMs = 2800)
+                        if (cp > 0) {
+                            replacement = cand.copy(pingMs = cp)
+                            break
+                        }
+                    }
+
+                    if (replacement != null) {
+                        target = replacement
+                        ServerScanner.saveSelectedNode(applicationContext, replacement)
+                        log("Переключился на: ${replacement.shortTitle()} (${replacement.pingMs} мс)")
+                    } else {
+                        isAutoSearching = false
+                        searchStatusText = ""
+                        log("Выбранный сервер недоступен. Нажмите «Найти серверы» для обновления списка.")
+                        stopTunnelInternal(stopService = true)
+                        return
+                    }
                 } else {
                     target = target.copy(pingMs = livePing)
                     ServerScanner.saveSelectedNode(applicationContext, target)
-                    log("Поток #1 отвечает (${livePing}мс).")
+                    log("Сервер отвечает (${livePing} мс).")
                 }
             }
 
             if (gen != commandGen.get()) return
             isAutoSearching = false
             searchStatusText = ""
-            applyNodeConfig(target, blockIpv6)
-            if (isRunning) startWatchdog(blockIpv6)
+            applyNodeConfig(target)
         } catch (e: Throwable) {
             if (gen == commandGen.get()) {
                 isAutoSearching = false
@@ -307,22 +182,16 @@ class BypassVpnService : VpnService() {
             var chosen: TestedNode? = null
 
             if (!forceRescan) {
-                val savedList = ServerScanner.loadWorkingList(applicationContext)
-                val preferred = ServerScanner.loadSelectedNode(applicationContext) ?: savedList.firstOrNull()
+                val preferred = ServerScanner.loadSelectedNode(applicationContext)
                 if (preferred != null) {
-                    searchStatusText = "Проверка ${preferred.node.name.take(14)}..."
-                    updateNotification("Проверка: ${preferred.node.name.take(24)}")
+                    searchStatusText = "Проверка ${preferred.node.name.take(16)}..."
+                    updateNotification(searchStatusText)
                     notifyState(applicationContext)
-                    log("Проверка сохранённого узла: ${preferred.shortTitle()}...")
-
-                    val livePing = ServerScanner.quickLiveCheckNode(applicationContext, preferred.node, 10825, timeoutMs = 3000)
+                    val livePing = ServerScanner.quickLiveCheckNode(applicationContext, preferred.node, 10825, timeoutMs = 2800)
                     if (gen != commandGen.get()) return
                     if (livePing > 0) {
                         chosen = preferred.copy(pingMs = livePing)
                         ServerScanner.saveSelectedNode(applicationContext, chosen)
-                        log("Узел жив (${livePing}мс): ${chosen.shortTitle()}")
-                    } else {
-                        log("Сохранённый узел не отвечает -> запускаю автопоиск...")
                     }
                 }
             }
@@ -332,9 +201,7 @@ class BypassVpnService : VpnService() {
                 ServerScanner.onProgressListener = { progress ->
                     if (gen == commandGen.get()) {
                         searchStatusText = progress
-                        if (progress.isNotBlank()) {
-                            updateNotification(progress)
-                        }
+                        if (progress.isNotBlank()) updateNotification(progress)
                         notifyState(applicationContext)
                     }
                     prevListener?.invoke(progress)
@@ -352,14 +219,12 @@ class BypassVpnService : VpnService() {
             searchStatusText = ""
 
             if (chosen == null) {
-                log("Автопоиск не нашёл рабочих серверов. Убедитесь, что другой VPN выключен, и нажмите «Автопоиск» ещё раз.")
+                log("Не удалось найти рабочий сервер. Попробуйте снова или вставьте свой ключ.")
                 stopTunnelInternal(stopService = true)
                 return
             }
 
-            val blockIpv6 = ServerScanner.isBlockIpv6Enabled(applicationContext)
-            applyNodeConfig(chosen, blockIpv6)
-            if (isRunning) startWatchdog(blockIpv6)
+            applyNodeConfig(chosen)
         } catch (e: Throwable) {
             if (gen == commandGen.get()) {
                 isAutoSearching = false
@@ -370,30 +235,33 @@ class BypassVpnService : VpnService() {
         }
     }
 
+    private fun applyNodeConfig(target: TestedNode) {
+        val onlyTargets = ServerScanner.isOnlyTargetsEnabled(applicationContext)
+        val splitRu = ServerScanner.isSplitRuEnabled(applicationContext)
+        val tgDirect = ServerScanner.isTgDirectEnabled(applicationContext)
+
+        val configJson = VlessParser.buildXrayConfig(
+            node = target.node,
+            socksPort = 1080,
+            onlyTargetServices = onlyTargets,
+            splitRu = splitRu,
+            tgDirect = tgDirect,
+            isTestMode = false
+        )
+        val label = target.shortTitle()
+        updateNotification(label)
+        startTunnel(configJson, label, onlyTargets, tgDirect)
+    }
+
     private fun startTunnel(
         configJson: String,
         serverName: String,
-        blockIpv6: Boolean,
-        useLocalDpi: Boolean,
-        dpiProfile: Int,
-        mediaNode: VlessNode?,
-        tgNode: VlessNode?,
-        warpActive: Boolean,
+        onlyTargets: Boolean,
         tgDirect: Boolean
     ) {
-        if (configJson.isBlank()) {
-            log("ОШИБКА: пустая конфигурация Xray.")
-            stopTunnelInternal(stopService = true)
-            return
-        }
-
-        if (useLocalDpi) {
-            LocalDpiProxy.start(applicationContext, port = 1081, profileIndex = dpiProfile)
-        }
-
         val xrayBin = File(applicationInfo.nativeLibraryDir, "libxray.so")
         if (!xrayBin.exists()) {
-            log("ОШИБКА: не найден бинарник ${xrayBin.absolutePath}")
+            log("ОШИБКА: не найден бинарник libxray.so")
             stopTunnelInternal(stopService = true)
             return
         }
@@ -419,8 +287,9 @@ class BypassVpnService : VpnService() {
                     BufferedReader(InputStreamReader(proc.inputStream)).use { reader ->
                         var line: String?
                         while (reader.readLine().also { line = it } != null) {
-                            if (line!!.contains("error", true) || line!!.contains("panic", true) || line!!.contains("fatal", true)) {
-                                log("[xray] $line")
+                            val txt = line.orEmpty()
+                            if (txt.contains("error", true) || txt.contains("panic", true) || txt.contains("fatal", true)) {
+                                log("[xray] $txt")
                             }
                         }
                     }
@@ -442,12 +311,12 @@ class BypassVpnService : VpnService() {
                 Thread.sleep(100)
             }
             if (!proc.isAlive || !portReady) {
-                log("ОШИБКА: Xray не смог открыть порт 1080.")
+                log("ОШИБКА: Xray не открыл локальный порт 1080.")
                 stopTunnelInternal(stopService = true)
                 return
             }
         } catch (e: Throwable) {
-            log("ОШИБКА запуска Xray: ${e.javaClass.simpleName}: ${e.message}")
+            log("ОШИБКА запуска Xray: ${e.message}")
             stopTunnelInternal(stopService = true)
             return
         }
@@ -460,30 +329,20 @@ class BypassVpnService : VpnService() {
             .addDnsServer("1.1.1.1")
             .addDnsServer("8.8.8.8")
 
-        if (blockIpv6) {
-            try {
-                builder.addAddress("fc00::1", 128)
-                builder.addRoute("::", 0)
-            } catch (e: Exception) {
-                log("Предупреждение IPv6: ${e.message}")
-            }
-        }
-
         try {
             builder.addDisallowedApplication(packageName)
-        } catch (e: Exception) {
-            log("Предупреждение addDisallowedApplication: ${e.message}")
+        } catch (_: Exception) {
         }
 
         tunInterface = try {
             builder.establish()
         } catch (e: Throwable) {
-            log("ОШИБКА builder.establish(): ${e.javaClass.simpleName}: ${e.message}")
+            log("ОШИБКА создания TUN: ${e.message}")
             null
         }
 
         if (tunInterface == null) {
-            log("ОШИБКА: система не выдала TUN-интерфейс")
+            log("ОШИБКА: система не выдала TUN-интерфейс.")
             stopTunnelInternal(stopService = true)
             return
         }
@@ -517,30 +376,15 @@ class BypassVpnService : VpnService() {
             updateNotification(serverName)
             notifyState(applicationContext)
 
-            val aiChannel = if (warpActive) "WARP -> $serverName" else serverName
-            val ytChannel = when {
-                useLocalDpi && LocalDpiProxy.isUsingNativeBinary -> "Нативный ByeDPI (C)"
-                useLocalDpi -> "Локальный DPI"
-                mediaNode != null -> "Поток #2 (${mediaNode.name.take(14)})"
-                else -> "Поток #1"
-            }
-            val tgChannel = when {
-                tgDirect -> "Напрямую (Direct)"
-                tgNode != null -> "Поток #3 (${tgNode.name.take(14)})"
-                mediaNode != null -> "Поток #2"
-                else -> "Поток #1"
-            }
-            log("Потоки разделены:\n • Поток #1 (ИИ/Google): $aiChannel\n • Поток #2 (YouTube): $ytChannel\n • Поток #3 (Telegram): $tgChannel")
+            val modeLabel = if (onlyTargets) "YouTube, Meta${if (!tgDirect) ", Telegram" else ""}" else "Весь зарубежный трафик"
+            log("Подключено: $serverName\nРежим: $modeLabel")
         } catch (e: Throwable) {
-            log("ОШИБКА hev-socks5-tunnel: ${Log.getStackTraceString(e)}")
+            log("ОШИБКА туннеля: ${e.message}")
             stopTunnelInternal(stopService = true)
         }
     }
 
     private fun stopTunnelInternal(stopService: Boolean) {
-        if (stopService) stopWatchdog()
-        LocalDpiProxy.stop()
-
         if (tproxyStarted) {
             try {
                 TProxyService.TProxyStopService()
@@ -572,12 +416,11 @@ class BypassVpnService : VpnService() {
         val wasRunning = isRunning
         isRunning = false
         activeServerName = ""
-        currentActiveNode = null
 
         if (stopService) {
             isAutoSearching = false
             searchStatusText = ""
-            if (wasRunning) log("VPN остановлен.")
+            if (wasRunning) log("VPN отключён.")
             notifyState(applicationContext)
             try {
                 stopForeground(STOP_FOREGROUND_REMOVE)
@@ -599,7 +442,7 @@ class BypassVpnService : VpnService() {
             }
             true
         } catch (e: Throwable) {
-            log("ОШИБКА startForeground: ${e.javaClass.simpleName}: ${e.message}")
+            log("ОШИБКА уведомления: ${e.message}")
             stopSelf()
             false
         }
@@ -655,10 +498,9 @@ class BypassVpnService : VpnService() {
     }
 
     override fun onDestroy() {
-        stopWatchdog()
         ServerScanner.cancelScan()
         executor.execute {
-            if (isRunning || tunInterface != null || xrayProcess != null || LocalDpiProxy.isRunning()) {
+            if (isRunning || tunInterface != null || xrayProcess != null) {
                 stopTunnelInternal(stopService = false)
             }
         }
@@ -673,7 +515,6 @@ class BypassVpnService : VpnService() {
         const val ACTION_RESCAN_AND_CONNECT = "com.mybypass.app.RESCAN_AND_CONNECT"
         const val EXTRA_VLESS_URI = "extra_vless_uri"
         const val EXTRA_SKIP_CHECK = "extra_skip_check"
-        const val EXTRA_BLOCK_IPV6 = "extra_block_ipv6"
 
         private const val LOG_FILE_NAME = "last_log.txt"
 
@@ -710,7 +551,7 @@ class BypassVpnService : VpnService() {
                 val file = File(dir, LOG_FILE_NAME)
                 if (file.exists() && logLines.isEmpty()) {
                     try {
-                        file.readLines().takeLast(120).forEach { logLines.addLast(it) }
+                        file.readLines().takeLast(100).forEach { logLines.addLast(it) }
                     } catch (_: Exception) {
                     }
                 }
@@ -719,7 +560,7 @@ class BypassVpnService : VpnService() {
                 val prev = Thread.getDefaultUncaughtExceptionHandler()
                 Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
                     try {
-                        log("FATAL JAVA CRASH [${thread.name}]:\n${Log.getStackTraceString(throwable)}")
+                        log("CRASH [${thread.name}]: ${throwable.message}")
                     } catch (_: Throwable) {
                     }
                     prev?.uncaughtException(thread, throwable)
@@ -748,12 +589,12 @@ class BypassVpnService : VpnService() {
                     if (crashInfo != null) {
                         val timeStr = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
                             .format(Date(crashInfo.timestamp))
-                        sb.append("\n--- ExitInfo ($timeStr): status=${crashInfo.status} ${crashInfo.description} ---\n")
+                        sb.append("\n--- ExitInfo ($timeStr): status=${crashInfo.status} ---\n")
                     }
                 } catch (_: Exception) {
                 }
             }
-            return sb.toString().trim().ifEmpty { "Отключите другие VPN и нажмите «Автопоиск»." }
+            return sb.toString().trim().ifEmpty { "Нажмите «Найти серверы» или вставьте свой ключ VLESS / Trojan / SS." }
         }
 
         @Synchronized
@@ -761,7 +602,7 @@ class BypassVpnService : VpnService() {
             val time = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
             val entry = "[$time] $msg"
             logLines.addLast(entry)
-            while (logLines.size > 120) logLines.removeFirst()
+            while (logLines.size > 100) logLines.removeFirst()
 
             try {
                 appFilesDir?.let { dir ->
@@ -773,7 +614,7 @@ class BypassVpnService : VpnService() {
             }
 
             val now = System.currentTimeMillis()
-            if (now - lastUiLogTime >= 250L) {
+            if (now - lastUiLogTime >= 200L) {
                 lastUiLogTime = now
                 onLogListener?.invoke(getLogs())
             }
