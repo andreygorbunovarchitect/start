@@ -40,6 +40,9 @@ data class TestedNode(
     val openCount: Int
         get() = (if (ytOk) 1 else 0) + (if (metaOk) 1 else 0) + (if (tgOk) 1 else 0)
 
+    val isModernProtocol: Boolean
+        get() = node.protocol == "vless" || node.protocol == "trojan"
+
     fun speedLabel(): String {
         if (speedKbps <= 0L) return ""
         val mbps = speedKbps / 1000.0
@@ -51,12 +54,14 @@ data class TestedNode(
     }
 
     fun priorityTier(): Int {
+        val goodSpeed = speedKbps == 0L || speedKbps >= 500L
         return when {
-            allThreeWork && speedKbps >= 1000L -> 0
-            allThreeWork -> 1
-            openCount == 2 -> 2
-            openCount == 1 -> 3
-            else -> 4
+            isModernProtocol && allThreeWork && goodSpeed -> 0
+            isModernProtocol && allThreeWork -> 1
+            isModernProtocol && openCount >= 2 -> 2
+            allThreeWork && goodSpeed -> 3
+            isModernProtocol && openCount == 1 -> 4
+            else -> 5
         }
     }
 
@@ -121,6 +126,14 @@ object ServerScanner {
         val deduped = saved.lines().map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         return if (deduped.isNotEmpty()) deduped.joinToString("\n") else getDefaultSubText()
     }
+
+    fun isLocalDpiEnabled(context: Context): Boolean =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean("local_dpi", true)
+
+    fun getDpiProfileIndex(context: Context): Int =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getInt("dpi_profile", 0)
 
     fun isOnlyTargetsEnabled(context: Context): Boolean =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -218,7 +231,7 @@ object ServerScanner {
 
         val testConfigFile = File(context.cacheDir, "xray_live_$tempPort.json")
         testConfigFile.writeText(
-            VlessParser.buildXrayConfig(node = node, socksPort = tempPort, isTestMode = true)
+            VlessParser.buildXrayConfig(node = node, socksPort = tempPort, useLocalDpi = false, isTestMode = true)
         )
 
         var proc: Process? = null
@@ -328,12 +341,14 @@ object ServerScanner {
                 return emptyList()
             }
 
-            val ruCompatPool = uniqueNodes.filter { it.isCurated }.shuffled().take(240)
-            val foreignPool = uniqueNodes.filter { !it.isCurated }.shuffled().take(120)
-            val candidates = (ruCompatPool + foreignPool).distinctBy { it.rawUri }
+            // Приоритет современным VLESS/Trojan перед устаревшими медленными Shadowsocks
+            val vlessCurated = uniqueNodes.filter { it.isCurated && it.protocol != "shadowsocks" }.shuffled().take(260)
+            val vlessForeign = uniqueNodes.filter { !it.isCurated && it.protocol != "shadowsocks" }.shuffled().take(120)
+            val ssFallback = uniqueNodes.filter { it.protocol == "shadowsocks" }.shuffled().take(40)
+            val candidates = (vlessCurated + vlessForeign + ssFallback).distinctBy { it.rawUri }
 
             notifyProgress("TCP-проверка ${candidates.size} узлов...")
-            BypassVpnService.log("Этап 1/2: TCP-проверка ${candidates.size} узлов...")
+            BypassVpnService.log("Этап 1/2: TCP-проверка ${candidates.size} узлов (приоритет VLESS/Trojan)...")
             val tcpPool = Executors.newFixedThreadPool(36)
             val tcpAlive = try {
                 val futures = candidates.map { node ->
@@ -351,39 +366,47 @@ object ServerScanner {
             }
 
             if (cancelFlag.get()) return emptyList()
-            BypassVpnService.log("Ответили по TCP: ${tcpAlive.size}. Этап 2/2: проверка YouTube, Meta и Telegram...")
+            BypassVpnService.log("Ответили по TCP: ${tcpAlive.size}. Этап 2/2: проверка YouTube, Meta, Telegram и скорости...")
             if (tcpAlive.isEmpty()) return emptyList()
 
-            val curatedAlive = tcpAlive.filter { it.first.isCurated }.map { it.first }.shuffled()
-            val foreignAlive = tcpAlive.filter { !it.first.isCurated }.map { it.first }.shuffled()
-            val interleaved = ArrayList<VlessNode>()
+            val modernCurated = tcpAlive.filter { it.first.isCurated && it.first.protocol != "shadowsocks" }.map { it.first }.shuffled()
+            val modernForeign = tcpAlive.filter { !it.first.isCurated && it.first.protocol != "shadowsocks" }.map { it.first }.shuffled()
+            val ssAlive = tcpAlive.filter { it.first.protocol == "shadowsocks" }.map { it.first }.shuffled()
+
+            val ordered = ArrayList<VlessNode>()
             var iCur = 0
             var iFor = 0
-            while ((iCur < curatedAlive.size || iFor < foreignAlive.size) && interleaved.size < 160) {
-                repeat(2) { if (iCur < curatedAlive.size && interleaved.size < 160) interleaved.add(curatedAlive[iCur++]) }
-                if (iFor < foreignAlive.size && interleaved.size < 160) interleaved.add(foreignAlive[iFor++])
+            while ((iCur < modernCurated.size || iFor < modernForeign.size) && ordered.size < 180) {
+                repeat(2) { if (iCur < modernCurated.size && ordered.size < 180) ordered.add(modernCurated[iCur++]) }
+                if (iFor < modernForeign.size && ordered.size < 180) ordered.add(modernForeign[iFor++])
+            }
+            for (s in ssAlive) {
+                if (ordered.size >= 200) break
+                ordered.add(s)
             }
 
             val verified = Collections.synchronizedList(mutableListOf<TestedNode>())
-            val allThreeCount = AtomicInteger(0)
+            val slowFallback = Collections.synchronizedList(mutableListOf<TestedNode>())
+            val fastCount = AtomicInteger(0)
             val doneCount = AtomicInteger(0)
             val firstDiagErr = AtomicReference<String?>(null)
 
             val batchSize = 20
             var batchPortBase = 10900
-            val batches = interleaved.chunked(batchSize)
+            val batches = ordered.chunked(batchSize)
 
             for (batch in batches) {
                 if (cancelFlag.get()) break
-                if (allThreeCount.get() >= 8 || verified.size >= 14) break
+                if (fastCount.get() >= 6 || verified.size >= 12) break
 
                 testBatch(
                     context = context,
                     batch = batch,
                     basePort = batchPortBase,
-                    totalPlanned = interleaved.size,
+                    totalPlanned = ordered.size,
                     verified = verified,
-                    allThreeCount = allThreeCount,
+                    slowFallback = slowFallback,
+                    fastCount = fastCount,
                     doneCount = doneCount,
                     firstDiagErr = firstDiagErr
                 )
@@ -392,15 +415,16 @@ object ServerScanner {
 
             if (cancelFlag.get()) return emptyList()
 
-            if (verified.isEmpty()) {
-                BypassVpnService.log("Рабочих серверов для YouTube/Meta/Telegram не найдено.")
+            val finalPool = if (verified.isNotEmpty()) verified else slowFallback
+            if (finalPool.isEmpty()) {
+                BypassVpnService.log("Рабочих серверов не найдено. Попробуйте снова или вставьте свой ключ.")
                 firstDiagErr.get()?.let { err ->
                     BypassVpnService.log("Последняя ошибка: $err")
                 }
                 return emptyList()
             }
 
-            val sorted = verified.sortedWith(
+            val sorted = finalPool.sortedWith(
                 compareBy<TestedNode>({ it.priorityTier() }, { -it.speedKbps }, { it.pingMs })
             ).take(15)
 
@@ -409,8 +433,8 @@ object ServerScanner {
 
             val best = sorted[0]
             BypassVpnService.log(
-                "Готово! Найдено серверов: ${sorted.size} (все 3 сервиса: ${sorted.count { it.allThreeWork }}). " +
-                    "Выбран: ${best.shortTitle()} • ${best.pingMs} мс"
+                "Готово! Найдено серверов: ${sorted.size}. " +
+                    "Лучший: ${best.shortTitle()} • ${best.pingMs} мс"
             )
             return sorted
         } finally {
@@ -425,7 +449,8 @@ object ServerScanner {
         basePort: Int,
         totalPlanned: Int,
         verified: MutableList<TestedNode>,
-        allThreeCount: AtomicInteger,
+        slowFallback: MutableList<TestedNode>,
+        fastCount: AtomicInteger,
         doneCount: AtomicInteger,
         firstDiagErr: AtomicReference<String?>
     ) {
@@ -455,8 +480,8 @@ object ServerScanner {
                     val out = try { proc.inputStream.bufferedReader().readText().take(200) } catch (_: Exception) { "" }
                     if (batch.size > 1) {
                         val mid = batch.size / 2
-                        testBatch(context, batch.subList(0, mid), basePort, totalPlanned, verified, allThreeCount, doneCount, firstDiagErr)
-                        testBatch(context, batch.subList(mid, batch.size), basePort + mid, totalPlanned, verified, allThreeCount, doneCount, firstDiagErr)
+                        testBatch(context, batch.subList(0, mid), basePort, totalPlanned, verified, slowFallback, fastCount, doneCount, firstDiagErr)
+                        testBatch(context, batch.subList(mid, batch.size), basePort + mid, totalPlanned, verified, slowFallback, fastCount, doneCount, firstDiagErr)
                     } else {
                         firstDiagErr.compareAndSet(null, "xray error: $out")
                         doneCount.incrementAndGet()
@@ -475,7 +500,6 @@ object ServerScanner {
                 return
             }
 
-            // Этап 2A: быстрая проверка прохождения TLS через узел
             val gatePool = Executors.newFixedThreadPool(minOf(batch.size, 10))
             val aliveInBatch = Collections.synchronizedList(mutableListOf<Triple<VlessNode, Int, Long>>())
             try {
@@ -495,7 +519,7 @@ object ServerScanner {
                         }
 
                         if (done % 10 == 0 || done == totalPlanned) {
-                            notifyProgress("Проверка $done/$totalPlanned (найдено: ${verified.size})")
+                            notifyProgress("Проверка $done/$totalPlanned (быстрых: ${verified.size})")
                         }
                     }
                 }
@@ -508,7 +532,6 @@ object ServerScanner {
 
             if (aliveInBatch.isEmpty() || cancelFlag.get()) return
 
-            // Этап 2B: проверка YouTube, Meta, Telegram и скорости на живых узлах
             val deepPool = Executors.newFixedThreadPool(minOf(aliveInBatch.size, 4))
             try {
                 val deepTasks = aliveInBatch.map { (node, port, pingMs) ->
@@ -516,13 +539,20 @@ object ServerScanner {
                         if (cancelFlag.get()) return@submit
                         val tested = probeTargetServices(node, port, pingMs)
                         if (tested != null) {
-                            verified.add(tested)
-                            if (tested.allThreeWork) allThreeCount.incrementAndGet()
                             val sp = tested.speedLabel().let { if (it.isNotEmpty()) " • $it" else "" }
-                            BypassVpnService.log(
-                                "✓ [${verified.size}] ${tested.pingMs} мс$sp | ${node.name.take(20)} | ${tested.capabilitiesTag()}"
-                            )
-                            notifyProgress("Найдено: ${verified.size}")
+                            if (tested.speedKbps == 0L || tested.speedKbps >= 150L) {
+                                verified.add(tested)
+                                if (tested.speedKbps >= 500L && tested.allThreeWork) fastCount.incrementAndGet()
+                                BypassVpnService.log(
+                                    "✓ [${verified.size}] ${tested.pingMs} мс$sp | ${node.name.take(20)} | ${tested.capabilitiesTag()}"
+                                )
+                                notifyProgress("Найдено: ${verified.size}")
+                            } else if (slowFallback.size < 5) {
+                                slowFallback.add(tested)
+                                BypassVpnService.log(
+                                    "~ (медленный) ${tested.pingMs} мс$sp | ${node.name.take(20)}"
+                                )
+                            }
                         }
                     }
                 }
@@ -567,7 +597,7 @@ object ServerScanner {
         var speedKbps = 0L
         if (!cancelFlag.get()) {
             val t0 = System.currentTimeMillis()
-            val (spResp, _) = socks5hHttpsGet(socksPort, "speed.cloudflare.com", "/__down?bytes=65536", 2200, maxBodyBytes = 65536)
+            val (spResp, _) = socks5hHttpsGet(socksPort, "speed.cloudflare.com", "/__down?bytes=65536", 2400, maxBodyBytes = 65536)
             val dt = (System.currentTimeMillis() - t0).coerceAtLeast(1L)
             if (spResp != null && spResp.code == 200 && spResp.bytesRead > 4096) {
                 speedKbps = (spResp.bytesRead * 8L) / dt
@@ -760,7 +790,7 @@ object ServerScanner {
             connectTimeout = 10000
             readTimeout = 12000
             requestMethod = "GET"
-            setRequestProperty("User-Agent", "MyBypassXray/5.0")
+            setRequestProperty("User-Agent", "MyBypassXray/5.1")
         }
         return try {
             val code = conn.responseCode
