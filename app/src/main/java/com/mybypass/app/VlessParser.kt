@@ -486,7 +486,7 @@ object VlessParser {
                     put("ip", "127.0.0.1")
                 })
             })
-            outbounds.put(buildProxyOutbound(node, outTag, enableMux = false))
+            outbounds.put(buildProxyOutbound(node, outTag))
             rules.put(JSONObject().apply {
                 put("type", "field")
                 put("inboundTag", JSONArray().put(inTag))
@@ -504,11 +504,22 @@ object VlessParser {
         return root.toString()
     }
 
+    /**
+     * 4 независимых потока:
+     * 1. YouTube -> dpi-out (нативный ByeDPI на 127.0.0.1:1081) ИЛИ media-proxy (отдельный сервер #2)
+     * 2. Meta -> proxy (основной сервер #1)
+     * 3. Telegram -> direct ИЛИ tg-proxy (отдельный сервер #3)
+     * 4. РФ (.ru, банки, Госуслуги) и нецелевой трафик -> direct
+     */
     fun buildXrayConfig(
         node: VlessNode,
+        mediaNode: VlessNode? = null,
+        tgNode: VlessNode? = null,
         socksPort: Int = 1080,
         onlyTargetServices: Boolean = true,
         splitRu: Boolean = true,
+        useLocalDpi: Boolean = true,
+        dpiPort: Int = 1081,
         tgDirect: Boolean = false,
         isTestMode: Boolean = false
     ): String {
@@ -542,10 +553,22 @@ object VlessParser {
             }))
 
             val dnsServers = JSONArray()
-            if (!isIpAddress(node.host)) {
+            val proxyHosts = listOfNotNull(node.host, mediaNode?.host, tgNode?.host)
+                .filter { !isIpAddress(it) }
+                .distinct()
+            for (h in proxyHosts) {
                 dnsServers.put(JSONObject().apply {
                     put("address", "77.88.8.8")
-                    put("domains", JSONArray().put("full:${node.host}"))
+                    put("domains", JSONArray().put("full:$h"))
+                    put("skipFallback", true)
+                })
+            }
+
+            // Для локального ByeDPI домены YouTube должны резолвиться в реальные IP, а не в FakeDNS
+            if (useLocalDpi) {
+                dnsServers.put(JSONObject().apply {
+                    put("address", "77.88.8.8")
+                    put("domains", JSONArray(YOUTUBE_DOMAINS))
                     put("skipFallback", true)
                 })
             }
@@ -568,14 +591,16 @@ object VlessParser {
 
             if (onlyTargetServices) {
                 val fakeTargets = ArrayList<String>().apply {
-                    addAll(YOUTUBE_DOMAINS)
+                    if (!useLocalDpi) addAll(YOUTUBE_DOMAINS)
                     addAll(META_DOMAINS)
                     if (!tgDirect) addAll(TELEGRAM_DOMAINS)
                 }
-                dnsServers.put(JSONObject().apply {
-                    put("address", "fakedns")
-                    put("domains", JSONArray(fakeTargets))
-                })
+                if (fakeTargets.isNotEmpty()) {
+                    dnsServers.put(JSONObject().apply {
+                        put("address", "fakedns")
+                        put("domains", JSONArray(fakeTargets))
+                    })
+                }
                 dnsServers.put("77.88.8.8")
             } else {
                 dnsServers.put("fakedns")
@@ -607,18 +632,43 @@ object VlessParser {
         }
         root.put("inbounds", JSONArray().put(inbound))
 
-        val outbounds = JSONArray().apply {
-            put(buildProxyOutbound(node, "proxy", enableMux = !isTestMode))
-            put(buildDirectOutbound())
-            put(JSONObject().apply {
-                put("tag", "dns-out")
-                put("protocol", "dns")
-            })
-            put(JSONObject().apply {
-                put("tag", "block")
-                put("protocol", "blackhole")
+        val outbounds = JSONArray()
+        outbounds.put(buildProxyOutbound(node, "proxy"))
+
+        val hasSeparateMedia = !isTestMode && !useLocalDpi && mediaNode != null && mediaNode.rawUri != node.rawUri
+        if (hasSeparateMedia) {
+            outbounds.put(buildProxyOutbound(mediaNode!!, "media-proxy"))
+        }
+
+        val hasSeparateTg = !isTestMode && !tgDirect && tgNode != null &&
+            tgNode.rawUri != node.rawUri &&
+            tgNode.rawUri != mediaNode?.rawUri
+        if (hasSeparateTg) {
+            outbounds.put(buildProxyOutbound(tgNode!!, "tg-proxy"))
+        }
+
+        if (!isTestMode && useLocalDpi) {
+            outbounds.put(JSONObject().apply {
+                put("tag", "dpi-out")
+                put("protocol", "socks")
+                put("settings", JSONObject().apply {
+                    put("servers", JSONArray().put(JSONObject().apply {
+                        put("address", "127.0.0.1")
+                        put("port", dpiPort)
+                    }))
+                })
             })
         }
+
+        outbounds.put(buildDirectOutbound())
+        outbounds.put(JSONObject().apply {
+            put("tag", "dns-out")
+            put("protocol", "dns")
+        })
+        outbounds.put(JSONObject().apply {
+            put("tag", "block")
+            put("protocol", "blackhole")
+        })
         root.put("outbounds", outbounds)
 
         val rules = JSONArray()
@@ -643,7 +693,7 @@ object VlessParser {
                 put("outboundTag", "direct")
             })
 
-            // Переводим YouTube и Meta на стабильный TCP (блокируем QUIC)
+            // Блокируем QUIC для YouTube и Meta, чтобы трафик шёл по стабильному TCP (обязательно для ByeDPI)
             rules.put(JSONObject().apply {
                 put("type", "field")
                 put("inboundTag", JSONArray().put("socks-in"))
@@ -664,22 +714,32 @@ object VlessParser {
                 put("outboundTag", "direct")
             })
 
-            // YouTube -> proxy
+            // Поток 1: YouTube -> Нативный ByeDPI или отдельный сервер #2
+            val ytTag = when {
+                useLocalDpi -> "dpi-out"
+                hasSeparateMedia -> "media-proxy"
+                else -> "proxy"
+            }
             rules.put(JSONObject().apply {
                 put("type", "field")
                 put("domain", JSONArray(YOUTUBE_DOMAINS))
-                put("outboundTag", "proxy")
+                put("outboundTag", ytTag)
             })
 
-            // Meta (Instagram, Facebook, WhatsApp, Threads) -> proxy
+            // Поток 2: Meta -> Основной сервер #1
             rules.put(JSONObject().apply {
                 put("type", "field")
                 put("domain", JSONArray(META_DOMAINS))
                 put("outboundTag", "proxy")
             })
 
-            // Telegram -> direct или proxy
-            val tgTag = if (tgDirect) "direct" else "proxy"
+            // Поток 3: Telegram -> Напрямую или отдельный сервер #3
+            val tgTag = when {
+                tgDirect -> "direct"
+                hasSeparateTg -> "tg-proxy"
+                hasSeparateMedia -> "media-proxy"
+                else -> "proxy"
+            }
             rules.put(JSONObject().apply {
                 put("type", "field")
                 put("domain", JSONArray(TELEGRAM_DOMAINS))
@@ -691,13 +751,14 @@ object VlessParser {
                 put("outboundTag", tgTag)
             })
 
-            // FakeDNS адреса всегда идут через proxy
+            // Остальной FakeDNS пул -> основной сервер #1
             rules.put(JSONObject().apply {
                 put("type", "field")
                 put("ip", JSONArray().put("198.18.0.0/15"))
                 put("outboundTag", "proxy")
             })
 
+            // Поток 4: РФ и нецелевой трафик
             if (splitRu) {
                 rules.put(JSONObject().apply {
                     put("type", "field")
@@ -745,15 +806,9 @@ object VlessParser {
         }
     }
 
-    private fun buildProxyOutbound(node: VlessNode, tagName: String, enableMux: Boolean): JSONObject {
-        val canMux = enableMux &&
-            node.flow.isBlank() &&
-            node.network in setOf("tcp", "ws", "httpupgrade")
-
-        val muxObj = JSONObject().apply {
-            put("enabled", canMux)
-            if (canMux) put("concurrency", 8)
-        }
+    private fun buildProxyOutbound(node: VlessNode, tagName: String): JSONObject {
+        // Mux строго выключен: Shadowsocks и большинство публичных VLESS/Trojan сбрасывают трафик при mux=true
+        val muxOff = JSONObject().apply { put("enabled", false) }
 
         if (node.protocol == "shadowsocks") {
             val serverObj = JSONObject().apply {
@@ -768,7 +823,7 @@ object VlessParser {
                 put("settings", JSONObject().apply {
                     put("servers", JSONArray().put(serverObj))
                 })
-                put("mux", muxObj)
+                put("mux", muxOff)
             }
         }
 
@@ -785,7 +840,7 @@ object VlessParser {
                     put("servers", JSONArray().put(serverObj))
                 })
                 put("streamSettings", buildStreamSettings(node))
-                put("mux", muxObj)
+                put("mux", muxOff)
             }
         }
 
@@ -812,7 +867,7 @@ object VlessParser {
                 put("vnext", JSONArray().put(vnextItem))
             })
             put("streamSettings", buildStreamSettings(node))
-            put("mux", muxObj)
+            put("mux", muxOff)
         }
     }
 
