@@ -149,7 +149,7 @@ class BypassVpnService : VpnService() {
                     } else {
                         isAutoSearching = false
                         searchStatusText = ""
-                        log("Выбранный сервер недоступен. Нажмите «Найти серверы» для обновления списка.")
+                        log("Выбранный сервер недоступен. Нажмите «Найти рабочие серверы» для обновления списка.")
                         stopTunnelInternal(stopService = true)
                         return
                     }
@@ -359,17 +359,23 @@ class BypassVpnService : VpnService() {
               address: 127.0.0.1
               udp: 'udp'
             misc:
-              task-stack-size: 262144
-              udp-copy-buffer-nums: 64
+              task-stack-size: 86016
+              tcp-buffer-size: 65536
+              udp-copy-buffer-nums: 10
               connect-timeout: 10000
               tcp-read-write-timeout: 300000
-              udp-read-write-timeout: 120000
+              udp-read-write-timeout: 60000
               log-level: error
             """.trimIndent()
         )
 
         try {
-            TProxyService.TProxyStartService(tproxyConfig.absolutePath, tunFd)
+            val ok = TProxyService.TProxyStartService(tproxyConfig.absolutePath, tunFd)
+            if (!ok) {
+                log("ОШИБКА: hev-socks5-tunnel не смог запуститься.")
+                stopTunnelInternal(stopService = true)
+                return
+            }
             tproxyStarted = true
             isRunning = true
             activeServerName = serverName
@@ -379,7 +385,7 @@ class BypassVpnService : VpnService() {
             val modeLabel = if (onlyTargets) "YouTube, Meta${if (!tgDirect) ", Telegram" else ""}" else "Весь зарубежный трафик"
             log("Подключено: $serverName\nРежим: $modeLabel")
         } catch (e: Throwable) {
-            log("ОШИБКА туннеля: ${e.message}")
+            log("ОШИБКА туннеля: ${e.javaClass.simpleName}: ${e.message}")
             stopTunnelInternal(stopService = true)
         }
     }
@@ -594,7 +600,7 @@ class BypassVpnService : VpnService() {
                 } catch (_: Exception) {
                 }
             }
-            return sb.toString().trim().ifEmpty { "Нажмите «Найти серверы» или вставьте свой ключ VLESS / Trojan / SS." }
+            return sb.toString().trim().ifEmpty { "Нажмите «Найти рабочие серверы» или вставьте свой ключ VLESS / Trojan / SS." }
         }
 
         @Synchronized
