@@ -14,11 +14,14 @@ import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
+import android.widget.AdapterView
+import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
@@ -29,7 +32,6 @@ import androidx.core.view.WindowCompat
 
 class MainActivity : AppCompatActivity() {
 
-    // Палитра: тёплый белый, лесной зелёный и кофейно-коричневый
     private val colorBg = Color.parseColor("#F7F5F0")
     private val colorCard = Color.parseColor("#FFFFFF")
     private val colorBorder = Color.parseColor("#E3DAD1")
@@ -55,9 +57,11 @@ class MainActivity : AppCompatActivity() {
     private lateinit var listBtn: Button
     private lateinit var findBtn: Button
     private lateinit var subInput: EditText
+    private lateinit var localDpiSwitch: SwitchCompat
+    private lateinit var dpiProfileSpinner: Spinner
+    private lateinit var tgDirectSwitch: SwitchCompat
     private lateinit var onlyTargetsSwitch: SwitchCompat
     private lateinit var splitRuSwitch: SwitchCompat
-    private lateinit var tgDirectSwitch: SwitchCompat
     private lateinit var logView: TextView
     private lateinit var logScroll: ScrollView
 
@@ -70,7 +74,7 @@ class MainActivity : AppCompatActivity() {
         "Все базы (10)" to VlessParser.ALL_FREE_URLS.joinToString("\n"),
         "РФ-совмест. (6)" to VlessParser.RU_COMPATIBLE_URLS.joinToString("\n"),
         "Зарубежные (4)" to VlessParser.FOREIGN_FREE_URLS.joinToString("\n"),
-        "Очистить (свой ключ)" to ""
+        "Свой ключ" to ""
     )
 
     private val vpnPermissionLauncher = registerForActivityResult(
@@ -116,7 +120,6 @@ class MainActivity : AppCompatActivity() {
         }
         outerScroll.addView(root)
 
-        // Шапка приложения
         val headerRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -132,8 +135,8 @@ class MainActivity : AppCompatActivity() {
             setTextColor(colorBrownDark)
         })
         titleBlock.addView(TextView(this).apply {
-            text = "YouTube • Meta • Telegram"
-            textSize = 12.5f
+            text = "Раздельные потоки: YouTube • Meta • Telegram"
+            textSize = 12f
             setTextColor(colorBrownMid)
         })
 
@@ -150,12 +153,11 @@ class MainActivity : AppCompatActivity() {
         ))
         root.addView(headerRow)
 
-        // Карточка активного сервера и переключения
         val serverCard = createCard().apply {
             setPadding(dp(16), dp(14), dp(16), dp(14))
         }
         serverCard.addView(TextView(this).apply {
-            text = "АКТИВНЫЙ СЕРВЕР"
+            text = "ОСНОВНОЙ СЕРВЕР #1 (META / ПРОКСИ)"
             textSize = 11f
             setTypeface(null, Typeface.BOLD)
             letterSpacing = 0.08f
@@ -198,7 +200,6 @@ class MainActivity : AppCompatActivity() {
 
         root.addView(serverCard, cardParams())
 
-        // Главная кнопка подключения
         toggleBtn = Button(this).apply {
             textSize = 16f
             isAllCaps = false
@@ -213,7 +214,6 @@ class MainActivity : AppCompatActivity() {
             dp(54)
         ).apply { bottomMargin = dp(14) })
 
-        // Карточка источников и поиска
         val sourceCard = createCard().apply {
             setPadding(dp(16), dp(14), dp(16), dp(14))
         }
@@ -239,7 +239,7 @@ class MainActivity : AppCompatActivity() {
 
         subInput = EditText(this).apply {
             setText(ServerScanner.getSavedSubText(this@MainActivity))
-            hint = "Вставьте ссылки на списки или личный ключ vless:// / trojan:// / ss://"
+            hint = "Ссылки на списки или свой ключ vless:// (например, Cloudflare Workers)"
             setTextColor(colorBrownDark)
             setHintTextColor(Color.parseColor("#9C8A80"))
             typeface = Typeface.MONOSPACE
@@ -272,18 +272,60 @@ class MainActivity : AppCompatActivity() {
         ))
         root.addView(sourceCard, cardParams())
 
-        // Карточка настроек маршрутизации (только 3 нужных переключателя)
         val settingsCard = createCard().apply {
-            setPadding(dp(16), dp(14), dp(16), dp(8))
+            setPadding(dp(16), dp(14), dp(16), dp(10))
         }
         settingsCard.addView(TextView(this).apply {
-            text = "МАРШРУТИЗАЦИЯ"
+            text = "ПОТОКИ И МАРШРУТИЗАЦИЯ"
             textSize = 11f
             setTypeface(null, Typeface.BOLD)
             letterSpacing = 0.08f
             setTextColor(colorBrownMid)
             setPadding(0, 0, 0, dp(6))
         })
+
+        localDpiSwitch = createStyledSwitch(
+            title = "Поток YouTube: нативный ByeDPI",
+            subtitle = "Вкл. = видео на скорости тарифа без прокси; выкл. = сервер #2",
+            checked = ServerScanner.isLocalDpiEnabled(this),
+            container = settingsCard
+        )
+
+        dpiProfileSpinner = Spinner(this).apply {
+            val adapter = ArrayAdapter(
+                this@MainActivity,
+                android.R.layout.simple_spinner_item,
+                LocalDpiProxy.PROFILE_NAMES
+            )
+            adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+            this.adapter = adapter
+            setSelection(ServerScanner.getDpiProfileIndex(this@MainActivity).coerceIn(0, LocalDpiProxy.PROFILE_NAMES.lastIndex))
+            background = roundedDrawable(colorSand, dp(10).toFloat(), colorBorder, dp(1))
+            setPadding(dp(10), dp(4), dp(10), dp(4))
+            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                    (view as? TextView)?.apply {
+                        setTextColor(colorBrownDark)
+                        textSize = 12.5f
+                    }
+                    savePrefs()
+                }
+                override fun onNothingSelected(parent: AdapterView<*>?) {}
+            }
+        }
+        settingsCard.addView(dpiProfileSpinner, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            dp(40)
+        ).apply { bottomMargin = dp(10) })
+        addDivider(settingsCard)
+
+        tgDirectSwitch = createStyledSwitch(
+            title = "Поток Telegram: напрямую",
+            subtitle = "Выкл. = выделенный сервер #3; вкл. = в обход VPN",
+            checked = ServerScanner.isTgDirectEnabled(this),
+            container = settingsCard
+        )
+        addDivider(settingsCard)
 
         onlyTargetsSwitch = createStyledSwitch(
             title = "Только YouTube, Meta и Telegram через VPN",
@@ -299,18 +341,9 @@ class MainActivity : AppCompatActivity() {
             checked = ServerScanner.isSplitRuEnabled(this),
             container = settingsCard
         )
-        addDivider(settingsCard)
-
-        tgDirectSwitch = createStyledSwitch(
-            title = "Telegram напрямую",
-            subtitle = "Включайте, если ваш провайдер не ограничивает Telegram",
-            checked = ServerScanner.isTgDirectEnabled(this),
-            container = settingsCard
-        )
 
         root.addView(settingsCard, cardParams())
 
-        // Блок журнала работы
         val logHeaderRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -401,7 +434,7 @@ class MainActivity : AppCompatActivity() {
         if (isSingleKey) {
             val parsed = VlessParser.parseVlessUri(input, isCuratedSource = true)
             if (parsed != null) {
-                val manual = TestedNode(node = parsed, pingMs = -1L)
+                val manual = TestedNode(node = parsed, pingMs = -1L, ytOk = true, metaOk = true, tgOk = true)
                 selectedTested = manual
                 ServerScanner.saveSelectedNode(this, manual)
                 refreshSelectedCard()
@@ -443,7 +476,7 @@ class MainActivity : AppCompatActivity() {
         }.toTypedArray()
 
         AlertDialog.Builder(this)
-            .setTitle("Выбор сервера (${workingNodes.size})")
+            .setTitle("Выбор сервера #1 (${workingNodes.size})")
             .setItems(items) { _, which ->
                 selectAndConnectNode(workingNodes[which], which)
             }
@@ -466,7 +499,7 @@ class MainActivity : AppCompatActivity() {
 
         if (current == null) {
             serverNameView.text = "Сервер не выбран"
-            serverMetaView.text = "Нажмите «Найти рабочие серверы» или вставьте ключ"
+            serverMetaView.text = "Нажмите «Найти рабочие серверы» или вставьте личный ключ"
             badgesRow.visibility = View.GONE
         } else {
             val pos = if (idx >= 0 && workingNodes.isNotEmpty()) "[${idx + 1}/${workingNodes.size}] " else ""
@@ -481,9 +514,9 @@ class MainActivity : AppCompatActivity() {
 
             badgesRow.removeAllViews()
             badgesRow.visibility = View.VISIBLE
-            badgesRow.addView(createServiceBadge("YouTube", current.ytOk))
+            badgesRow.addView(createServiceBadge("YouTube", current.ytOk || localDpiSwitch.isChecked))
             badgesRow.addView(createServiceBadge("Meta", current.metaOk))
-            badgesRow.addView(createServiceBadge("Telegram", current.tgOk))
+            badgesRow.addView(createServiceBadge("Telegram", current.tgOk || tgDirectSwitch.isChecked))
         }
 
         listBtn.text = "Список (${workingNodes.size})"
@@ -497,9 +530,11 @@ class MainActivity : AppCompatActivity() {
     private fun savePrefs() {
         getSharedPreferences(ServerScanner.PREFS_NAME, MODE_PRIVATE).edit()
             .putString("sub_url", subInput.text.toString().trim())
+            .putBoolean("local_dpi", localDpiSwitch.isChecked)
+            .putInt("dpi_profile", dpiProfileSpinner.selectedItemPosition.coerceAtLeast(0))
+            .putBoolean("tg_direct", tgDirectSwitch.isChecked)
             .putBoolean("only_targets", onlyTargetsSwitch.isChecked)
             .putBoolean("split_ru", splitRuSwitch.isChecked)
-            .putBoolean("tg_direct", tgDirectSwitch.isChecked)
             .apply()
     }
 
@@ -634,9 +669,12 @@ class MainActivity : AppCompatActivity() {
         }
 
         val editable = !running && !searching
+        localDpiSwitch.isEnabled = editable
+        dpiProfileSpinner.isEnabled = editable && localDpiSwitch.isChecked
+        dpiProfileSpinner.alpha = if (dpiProfileSpinner.isEnabled) 1f else 0.5f
+        tgDirectSwitch.isEnabled = editable
         onlyTargetsSwitch.isEnabled = editable
         splitRuSwitch.isEnabled = editable
-        tgDirectSwitch.isEnabled = editable
         refreshSelectedCard()
     }
 
@@ -734,7 +772,13 @@ class MainActivity : AppCompatActivity() {
             isChecked = checked
             thumbTintList = thumbColors
             trackTintList = trackColors
-            setOnCheckedChangeListener { _, _ -> savePrefs() }
+            setOnCheckedChangeListener { _, _ ->
+                savePrefs()
+                if (this === localDpiSwitch && !BypassVpnService.isRunning) {
+                    dpiProfileSpinner.isEnabled = isChecked
+                    dpiProfileSpinner.alpha = if (isChecked) 1f else 0.5f
+                }
+            }
         }
 
         row.addView(textCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
