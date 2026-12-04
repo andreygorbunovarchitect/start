@@ -49,7 +49,7 @@ class BypassVpnService : VpnService() {
                 val rawUri = intent.getStringExtra(EXTRA_VLESS_URI).orEmpty()
                 val skipCheck = intent.getBooleanExtra(EXTRA_SKIP_CHECK, false)
 
-                if (!ensureForeground("Подключение к серверу...")) return START_NOT_STICKY
+                if (!ensureForeground("Подключение потоков...")) return START_NOT_STICKY
                 isAutoSearching = true
                 searchStatusText = "Подключение..."
                 notifyState(applicationContext)
@@ -120,7 +120,7 @@ class BypassVpnService : VpnService() {
                 searchStatusText = "Проверка ${target.node.name.take(16)}..."
                 updateNotification(searchStatusText)
                 notifyState(applicationContext)
-                log("Проверка сервера: ${target.shortTitle()}...")
+                log("Проверка сервера #1: ${target.shortTitle()}...")
 
                 val livePing = ServerScanner.quickLiveCheckNode(applicationContext, target.node, 10824, timeoutMs = 2800)
                 if (gen != commandGen.get()) return
@@ -149,7 +149,7 @@ class BypassVpnService : VpnService() {
                     } else {
                         isAutoSearching = false
                         searchStatusText = ""
-                        log("Выбранный сервер недоступен. Нажмите «Найти рабочие серверы» для обновления списка.")
+                        log("Выбранный сервер недоступен. Нажмите «Найти рабочие серверы» или вставьте личный ключ.")
                         stopTunnelInternal(stopService = true)
                         return
                     }
@@ -235,27 +235,78 @@ class BypassVpnService : VpnService() {
         }
     }
 
+    private fun pickAuxiliaryStreamNodes(
+        primary: VlessNode,
+        needMedia: Boolean,
+        needTg: Boolean
+    ): Pair<VlessNode?, VlessNode?> {
+        if (!needMedia && !needTg) return Pair(null, null)
+
+        val candidates = ServerScanner.loadWorkingList(applicationContext)
+            .filter { it.node.rawUri != primary.rawUri }
+            .sortedWith(compareByDescending<TestedNode> { it.speedKbps }.thenBy { it.pingMs })
+            .take(4)
+
+        var mediaNode: VlessNode? = null
+        var tgNode: VlessNode? = null
+        var checkPort = 10826
+
+        for (cand in candidates) {
+            if ((!needMedia || mediaNode != null) && (!needTg || tgNode != null)) break
+            val p = ServerScanner.quickLiveCheckNode(applicationContext, cand.node, checkPort++, timeoutMs = 2400)
+            if (p > 0) {
+                if (needMedia && mediaNode == null) {
+                    mediaNode = cand.node
+                } else if (needTg && tgNode == null) {
+                    tgNode = cand.node
+                }
+            }
+        }
+        return Pair(mediaNode, tgNode)
+    }
+
     private fun applyNodeConfig(target: TestedNode) {
+        val wantLocalDpi = ServerScanner.isLocalDpiEnabled(applicationContext)
+        val dpiProfile = ServerScanner.getDpiProfileIndex(applicationContext)
         val onlyTargets = ServerScanner.isOnlyTargetsEnabled(applicationContext)
         val splitRu = ServerScanner.isSplitRuEnabled(applicationContext)
         val tgDirect = ServerScanner.isTgDirectEnabled(applicationContext)
 
+        var dpiActive = false
+        if (wantLocalDpi) {
+            dpiActive = LocalDpiProxy.start(applicationContext, port = 1081, profileIndex = dpiProfile)
+        }
+
+        val (mediaNode, tgNode) = pickAuxiliaryStreamNodes(
+            primary = target.node,
+            needMedia = !dpiActive,
+            needTg = !tgDirect
+        )
+
         val configJson = VlessParser.buildXrayConfig(
             node = target.node,
+            mediaNode = mediaNode,
+            tgNode = tgNode,
             socksPort = 1080,
             onlyTargetServices = onlyTargets,
             splitRu = splitRu,
+            useLocalDpi = dpiActive,
+            dpiPort = 1081,
             tgDirect = tgDirect,
             isTestMode = false
         )
         val label = target.shortTitle()
         updateNotification(label)
-        startTunnel(configJson, label, onlyTargets, tgDirect)
+        startTunnel(configJson, label, dpiActive, dpiProfile, mediaNode, tgNode, onlyTargets, tgDirect)
     }
 
     private fun startTunnel(
         configJson: String,
         serverName: String,
+        dpiActive: Boolean,
+        dpiProfile: Int,
+        mediaNode: VlessNode?,
+        tgNode: VlessNode?,
         onlyTargets: Boolean,
         tgDirect: Boolean
     ) {
@@ -382,8 +433,25 @@ class BypassVpnService : VpnService() {
             updateNotification(serverName)
             notifyState(applicationContext)
 
-            val modeLabel = if (onlyTargets) "YouTube, Meta${if (!tgDirect) ", Telegram" else ""}" else "Весь зарубежный трафик"
-            log("Подключено: $serverName\nРежим: $modeLabel")
+            val ytLine = when {
+                dpiActive -> "Нативный ByeDPI (DPI ${dpiProfile + 1}, без прокси)"
+                mediaNode != null -> "Отдельный сервер #2 (${mediaNode.name.take(18)})"
+                else -> "Сервер #1"
+            }
+            val tgLine = when {
+                tgDirect -> "Напрямую (Direct)"
+                tgNode != null -> "Отдельный сервер #3 (${tgNode.name.take(18)})"
+                mediaNode != null -> "Сервер #2"
+                else -> "Сервер #1"
+            }
+            val restLine = if (onlyTargets) "Напрямую (Direct)" else "Сервер #1"
+            log(
+                "Потоки активны:\n" +
+                    " • YouTube -> $ytLine\n" +
+                    " • Meta -> Сервер #1 ($serverName)\n" +
+                    " • Telegram -> $tgLine\n" +
+                    " • РФ и остальное -> $restLine"
+            )
         } catch (e: Throwable) {
             log("ОШИБКА туннеля: ${e.javaClass.simpleName}: ${e.message}")
             stopTunnelInternal(stopService = true)
@@ -391,6 +459,8 @@ class BypassVpnService : VpnService() {
     }
 
     private fun stopTunnelInternal(stopService: Boolean) {
+        LocalDpiProxy.stop()
+
         if (tproxyStarted) {
             try {
                 TProxyService.TProxyStopService()
@@ -506,7 +576,7 @@ class BypassVpnService : VpnService() {
     override fun onDestroy() {
         ServerScanner.cancelScan()
         executor.execute {
-            if (isRunning || tunInterface != null || xrayProcess != null) {
+            if (isRunning || tunInterface != null || xrayProcess != null || LocalDpiProxy.isRunning()) {
                 stopTunnelInternal(stopService = false)
             }
         }
@@ -600,7 +670,7 @@ class BypassVpnService : VpnService() {
                 } catch (_: Exception) {
                 }
             }
-            return sb.toString().trim().ifEmpty { "Нажмите «Найти рабочие серверы» или вставьте свой ключ VLESS / Trojan / SS." }
+            return sb.toString().trim().ifEmpty { "Нажмите «Найти рабочие серверы» или вставьте личный ключ VLESS / Trojan." }
         }
 
         @Synchronized
