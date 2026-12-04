@@ -49,28 +49,20 @@ object VlessParser {
         "2022-blake3-chacha20-poly1305"
     )
 
-    private val GEO_BLOCKED_FLAGS = listOf("🇷🇺", "🇧🇾", "🇨🇳", "🇭🇰", "🇮🇷", "🇰🇵")
-    private val GEO_BLOCKED_WORDS = Regex(
-        "(?i)(^|[^a-z])(ru|rus|russia|moscow|spb|by|belarus|cn|china|hk|hong[\\s_-]?kong|iran|aeza|vdsina|firstbyte|timeweb|selectel|reg\\.ru)([^a-z]|$)"
-    )
-
     val RU_COMPATIBLE_URLS = listOf(
         "https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/main/BLACK_VLESS_RUS.txt",
         "https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/main/BLACK_VLESS_RUS_mobile.txt",
         "https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/main/Vless-Reality-White-Lists-Rus-Mobile.txt",
-        "https://raw.githubusercontent.com/patterniha/Free-Configs/main/configs.txt",
         "https://raw.githubusercontent.com/zieng2/wl/main/vless_lite.txt",
         "https://raw.githubusercontent.com/aviamastersgh/vpn-free-russia/main/verified_configs.txt",
-        "https://raw.githubusercontent.com/Hidashimora/free-vpn-anti-rkn/main/configs/26.1.txt",
-        "https://raw.githubusercontent.com/Hidashimora/free-vpn-anti-rkn/main/configs/29.txt"
+        "https://raw.githubusercontent.com/Hidashimora/free-vpn-anti-rkn/main/configs/26.1.txt"
     )
 
     val FOREIGN_FREE_URLS = listOf(
         "https://raw.githubusercontent.com/0xRadikal/Free-v2ray-Configs/main/verified/configs.txt",
         "https://raw.githubusercontent.com/itsyebekhe/PSG/main/subscriptions/xray/mix",
         "https://raw.githubusercontent.com/peasoft/NoMoreWalls/master/list.txt",
-        "https://raw.githubusercontent.com/MatinGhanbari/v2ray-configs/main/subscriptions/filtered/subs/vless.txt",
-        "https://raw.githubusercontent.com/MatinGhanbari/v2ray-configs/main/subscriptions/filtered/subs/trojan.txt"
+        "https://raw.githubusercontent.com/MatinGhanbari/v2ray-configs/main/subscriptions/filtered/subs/vless.txt"
     )
 
     val ALL_FREE_URLS = RU_COMPATIBLE_URLS + FOREIGN_FREE_URLS
@@ -88,6 +80,26 @@ object VlessParser {
         "domain:yt.be",
         "domain:ggpht.com",
         "domain:youtubei.googleapis.com"
+    )
+
+    val META_DOMAINS = listOf(
+        "domain:instagram.com",
+        "domain:cdninstagram.com",
+        "domain:igcdn.com",
+        "domain:threads.net",
+        "domain:threads.com",
+        "domain:facebook.com",
+        "domain:facebook.net",
+        "domain:fb.com",
+        "domain:fb.me",
+        "domain:fb.gg",
+        "domain:fbcdn.net",
+        "domain:fbsbx.com",
+        "domain:messenger.com",
+        "domain:meta.com",
+        "domain:whatsapp.com",
+        "domain:whatsapp.net",
+        "domain:wa.me"
     )
 
     val TELEGRAM_DOMAINS = listOf(
@@ -116,126 +128,6 @@ object VlessParser {
         "95.161.64.0/20"
     )
 
-    val GOOGLE_IP_CIDRS = listOf(
-        "8.8.4.4/32",
-        "8.8.8.8/32",
-        "64.233.160.0/19",
-        "66.102.0.0/20",
-        "66.249.80.0/20",
-        "72.14.192.0/18",
-        "74.125.0.0/16",
-        "108.177.0.0/17",
-        "142.250.0.0/15",
-        "172.217.0.0/16",
-        "172.253.0.0/16",
-        "173.194.0.0/16",
-        "192.178.0.0/15",
-        "209.85.128.0/17",
-        "216.58.192.0/19",
-        "216.239.32.0/19"
-    )
-
-    val AI_AND_SOCIAL_DOMAINS = listOf(
-        "domain:google.com",
-        "domain:google.ru",
-        "domain:googleapis.com",
-        "domain:gstatic.com",
-        "domain:googleusercontent.com",
-        "domain:google.dev",
-        "domain:g.co",
-        "domain:goo.gl",
-        "domain:withgoogle.com",
-        "domain:labs.google",
-        "domain:notebooklm.google",
-        "domain:deepmind.google",
-        "domain:deepmind.com",
-        "domain:firebaseapp.com",
-        "domain:appspot.com",
-        "domain:recaptcha.net",
-        "domain:1e100.net",
-        "domain:gvt1.com",
-        "domain:gvt2.com",
-        "domain:gvt3.com",
-        "domain:openai.com",
-        "domain:chatgpt.com",
-        "domain:oaistatic.com",
-        "domain:oaiusercontent.com",
-        "domain:sora.com",
-        "domain:auth0.com",
-        "domain:claude.ai",
-        "domain:anthropic.com",
-        "domain:perplexity.ai",
-        "domain:copilot.microsoft.com",
-        "domain:midjourney.com",
-        "domain:grok.com",
-        "domain:x.ai",
-        "domain:huggingface.co",
-        "domain:civitai.com",
-        "domain:cursor.com",
-        "domain:cursor.sh",
-        "domain:elevenlabs.io",
-        "domain:suno.com",
-        "domain:runwayml.com",
-        "domain:klingai.com",
-        "domain:lumalabs.ai",
-        "domain:recraft.ai",
-        "domain:ideogram.ai",
-        "domain:discord.com",
-        "domain:discord.gg",
-        "domain:discordapp.com",
-        "domain:discordapp.net",
-        "domain:discord.media",
-        "domain:discordcdn.com",
-        "domain:hcaptcha.com",
-        "domain:cloudflare.com",
-        "domain:cloudflareclient.com",
-        "domain:instagram.com",
-        "domain:cdninstagram.com",
-        "domain:igcdn.com",
-        "domain:threads.net",
-        "domain:threads.com",
-        "domain:facebook.com",
-        "domain:facebook.net",
-        "domain:fb.com",
-        "domain:fb.me",
-        "domain:fb.gg",
-        "domain:fbcdn.net",
-        "domain:fbsbx.com",
-        "domain:messenger.com",
-        "domain:meta.com",
-        "domain:meta.ai",
-        "domain:whatsapp.com",
-        "domain:whatsapp.net",
-        "domain:wa.me",
-        "domain:x.com",
-        "domain:twitter.com",
-        "domain:twimg.com",
-        "domain:t.co",
-        "domain:linkedin.com",
-        "domain:licdn.com",
-        "domain:spotify.com",
-        "domain:scdn.co",
-        "domain:notion.so",
-        "domain:figma.com",
-        "domain:soundcloud.com",
-        "domain:patreon.com",
-        "domain:medium.com",
-        "domain:2ip.io",
-        "domain:whoer.net",
-        "domain:ifconfig.me",
-        "domain:ipinfo.io"
-    )
-
-    val QUIC_BLOCK_DOMAINS = listOf(
-        "domain:google.com",
-        "domain:google.ru",
-        "domain:googleapis.com",
-        "domain:gstatic.com",
-        "domain:youtube.com",
-        "domain:googlevideo.com",
-        "domain:ytimg.com"
-    )
-
     val DIRECT_DOMAINS = listOf(
         "domain:ru",
         "domain:su",
@@ -255,23 +147,8 @@ object VlessParser {
         "domain:tbank.ru",
         "domain:tinkoff.ru",
         "domain:alfabank.ru",
-        "domain:vtb.ru",
-        "domain:steampowered.com",
-        "domain:steamcommunity.com",
-        "domain:steamstatic.com"
+        "domain:vtb.ru"
     )
-
-    val VOICE_IP_CIDRS = listOf(
-        "66.22.192.0/18",
-        "138.128.136.0/21",
-        "162.159.128.0/20"
-    )
-
-    fun isGeoBlockedForAi(node: VlessNode): Boolean {
-        val label = node.name
-        if (GEO_BLOCKED_FLAGS.any { label.contains(it) }) return true
-        return GEO_BLOCKED_WORDS.containsMatchIn(label)
-    }
 
     fun parseSubscription(rawText: String, isCuratedSource: Boolean = false): List<VlessNode> {
         var text = rawText.trim()
@@ -577,47 +454,6 @@ object VlessParser {
         return if (bytes.isEmpty()) "" else String(bytes, Charsets.UTF_8)
     }
 
-    fun buildWarpTestConfig(relayNode: VlessNode, warp: WarpAccount, socksPort: Int): String {
-        val root = JSONObject()
-        root.put("log", JSONObject().apply { put("loglevel", "error") })
-        root.put("dns", JSONObject().apply {
-            put("servers", JSONArray().put("77.88.8.8").put("1.1.1.1"))
-            put("queryStrategy", "UseIPv4")
-        })
-        root.put("inbounds", JSONArray().put(JSONObject().apply {
-            put("tag", "socks-in")
-            put("listen", "127.0.0.1")
-            put("port", socksPort)
-            put("protocol", "socks")
-            put("settings", JSONObject().apply {
-                put("auth", "noauth")
-                put("udp", false)
-                put("ip", "127.0.0.1")
-            })
-        }))
-        root.put("outbounds", JSONArray().apply {
-            put(buildWarpOutbound(warp, "warp-out", "relay"))
-            put(buildProxyOutbound(relayNode, "relay", enableMux = false))
-            put(buildDirectOutbound())
-        })
-        root.put("routing", JSONObject().apply {
-            put("domainStrategy", "AsIs")
-            put("rules", JSONArray().apply {
-                put(JSONObject().apply {
-                    put("type", "field")
-                    put("ip", JSONArray().put("77.88.8.8/32").put("1.1.1.1/32"))
-                    put("outboundTag", "direct")
-                })
-                put(JSONObject().apply {
-                    put("type", "field")
-                    put("inboundTag", JSONArray().put("socks-in"))
-                    put("outboundTag", "warp-out")
-                })
-            })
-        })
-        return root.toString()
-    }
-
     fun buildBatchTestConfig(nodes: List<VlessNode>, basePort: Int): String {
         val root = JSONObject()
         root.put("log", JSONObject().apply { put("loglevel", "error") })
@@ -670,15 +506,9 @@ object VlessParser {
 
     fun buildXrayConfig(
         node: VlessNode,
-        mediaNode: VlessNode? = null,
-        tgNode: VlessNode? = null,
-        warpAccount: WarpAccount? = null,
         socksPort: Int = 1080,
-        smartBypass: Boolean = true,
+        onlyTargetServices: Boolean = true,
         splitRu: Boolean = true,
-        blockQuic: Boolean = true,
-        useLocalDpi: Boolean = false,
-        dpiPort: Int = 1081,
         tgDirect: Boolean = false,
         isTestMode: Boolean = false
     ): String {
@@ -690,7 +520,7 @@ object VlessParser {
 
         if (isTestMode) {
             root.put("dns", JSONObject().apply {
-                put("servers", JSONArray().put("77.88.8.8").put("77.88.8.1").put("1.1.1.1"))
+                put("servers", JSONArray().put("77.88.8.8").put("1.1.1.1"))
                 put("queryStrategy", "UseIPv4")
             })
         } else {
@@ -712,21 +542,10 @@ object VlessParser {
             }))
 
             val dnsServers = JSONArray()
-            val proxyHosts = listOfNotNull(node.host, mediaNode?.host, tgNode?.host)
-                .filter { !isIpAddress(it) }
-                .distinct()
-            for (h in proxyHosts) {
+            if (!isIpAddress(node.host)) {
                 dnsServers.put(JSONObject().apply {
                     put("address", "77.88.8.8")
-                    put("domains", JSONArray().put("full:$h"))
-                    put("skipFallback", true)
-                })
-            }
-
-            if (useLocalDpi) {
-                dnsServers.put(JSONObject().apply {
-                    put("address", "77.88.8.8")
-                    put("domains", JSONArray(YOUTUBE_DOMAINS))
+                    put("domains", JSONArray().put("full:${node.host}"))
                     put("skipFallback", true)
                 })
             }
@@ -739,40 +558,26 @@ object VlessParser {
                 })
             }
 
-            if (smartBypass) {
+            if (splitRu) {
                 dnsServers.put(JSONObject().apply {
-                    put("address", "fakedns")
-                    put("domains", JSONArray().put("domain:google.ru"))
+                    put("address", "77.88.8.8")
+                    put("domains", JSONArray(DIRECT_DOMAINS))
+                    put("skipFallback", true)
                 })
-                if (splitRu) {
-                    dnsServers.put(JSONObject().apply {
-                        put("address", "77.88.8.8")
-                        put("domains", JSONArray(DIRECT_DOMAINS))
-                        put("skipFallback", true)
-                    })
-                }
-                val fakeTargets = ArrayList<String>()
-                fakeTargets.addAll(AI_AND_SOCIAL_DOMAINS)
-                if (!useLocalDpi) fakeTargets.addAll(YOUTUBE_DOMAINS)
-                if (!tgDirect) fakeTargets.addAll(TELEGRAM_DOMAINS)
+            }
 
+            if (onlyTargetServices) {
+                val fakeTargets = ArrayList<String>().apply {
+                    addAll(YOUTUBE_DOMAINS)
+                    addAll(META_DOMAINS)
+                    if (!tgDirect) addAll(TELEGRAM_DOMAINS)
+                }
                 dnsServers.put(JSONObject().apply {
                     put("address", "fakedns")
                     put("domains", JSONArray(fakeTargets))
                 })
                 dnsServers.put("77.88.8.8")
             } else {
-                dnsServers.put(JSONObject().apply {
-                    put("address", "fakedns")
-                    put("domains", JSONArray().put("domain:google.ru"))
-                })
-                if (splitRu) {
-                    dnsServers.put(JSONObject().apply {
-                        put("address", "77.88.8.8")
-                        put("domains", JSONArray(DIRECT_DOMAINS))
-                        put("skipFallback", true)
-                    })
-                }
                 dnsServers.put("fakedns")
             }
 
@@ -802,48 +607,18 @@ object VlessParser {
         }
         root.put("inbounds", JSONArray().put(inbound))
 
-        val outbounds = JSONArray()
-        val hasWarp = !isTestMode && warpAccount != null
-        if (hasWarp) {
-            outbounds.put(buildWarpOutbound(warpAccount!!, "warp-out", "proxy"))
-        }
-
-        outbounds.put(buildProxyOutbound(node, "proxy", enableMux = !isTestMode))
-
-        val hasSeparateMedia = !isTestMode && mediaNode != null && mediaNode.rawUri != node.rawUri
-        if (hasSeparateMedia) {
-            outbounds.put(buildProxyOutbound(mediaNode!!, "media-proxy", enableMux = true))
-        }
-
-        val hasSeparateTg = !isTestMode && tgNode != null &&
-            tgNode.rawUri != node.rawUri &&
-            tgNode.rawUri != mediaNode?.rawUri
-        if (hasSeparateTg) {
-            outbounds.put(buildProxyOutbound(tgNode!!, "tg-proxy", enableMux = true))
-        }
-
-        if (!isTestMode && useLocalDpi) {
-            outbounds.put(JSONObject().apply {
-                put("tag", "dpi-out")
-                put("protocol", "socks")
-                put("settings", JSONObject().apply {
-                    put("servers", JSONArray().put(JSONObject().apply {
-                        put("address", "127.0.0.1")
-                        put("port", dpiPort)
-                    }))
-                })
+        val outbounds = JSONArray().apply {
+            put(buildProxyOutbound(node, "proxy", enableMux = !isTestMode))
+            put(buildDirectOutbound())
+            put(JSONObject().apply {
+                put("tag", "dns-out")
+                put("protocol", "dns")
+            })
+            put(JSONObject().apply {
+                put("tag", "block")
+                put("protocol", "blackhole")
             })
         }
-
-        outbounds.put(buildDirectOutbound())
-        outbounds.put(JSONObject().apply {
-            put("tag", "dns-out")
-            put("protocol", "dns")
-        })
-        outbounds.put(JSONObject().apply {
-            put("tag", "block")
-            put("protocol", "blackhole")
-        })
         root.put("outbounds", outbounds)
 
         val rules = JSONArray()
@@ -868,25 +643,16 @@ object VlessParser {
                 put("outboundTag", "direct")
             })
 
-            val aiTag = if (hasWarp) "warp-out" else "proxy"
-
+            // Переводим YouTube и Meta на стабильный TCP (блокируем QUIC)
             rules.put(JSONObject().apply {
                 put("type", "field")
-                put("ip", JSONArray().put("1.1.1.1/32"))
-                put("port", "443")
-                put("outboundTag", aiTag)
+                put("inboundTag", JSONArray().put("socks-in"))
+                put("protocol", JSONArray().put("quic"))
+                put("domain", JSONArray(YOUTUBE_DOMAINS + META_DOMAINS))
+                put("outboundTag", "block")
             })
 
-            if (blockQuic) {
-                rules.put(JSONObject().apply {
-                    put("type", "field")
-                    put("inboundTag", JSONArray().put("socks-in"))
-                    put("protocol", JSONArray().put("quic"))
-                    put("domain", JSONArray(QUIC_BLOCK_DOMAINS))
-                    put("outboundTag", "block")
-                })
-            }
-
+            // Локальные сети напрямую
             rules.put(JSONObject().apply {
                 put("type", "field")
                 put("ip", JSONArray().apply {
@@ -898,23 +664,22 @@ object VlessParser {
                 put("outboundTag", "direct")
             })
 
-            val ytTag = when {
-                useLocalDpi -> "dpi-out"
-                hasSeparateMedia -> "media-proxy"
-                else -> "proxy"
-            }
+            // YouTube -> proxy
             rules.put(JSONObject().apply {
                 put("type", "field")
                 put("domain", JSONArray(YOUTUBE_DOMAINS))
-                put("outboundTag", ytTag)
+                put("outboundTag", "proxy")
             })
 
-            val tgTag = when {
-                tgDirect -> "direct"
-                hasSeparateTg -> "tg-proxy"
-                hasSeparateMedia -> "media-proxy"
-                else -> "proxy"
-            }
+            // Meta (Instagram, Facebook, WhatsApp, Threads) -> proxy
+            rules.put(JSONObject().apply {
+                put("type", "field")
+                put("domain", JSONArray(META_DOMAINS))
+                put("outboundTag", "proxy")
+            })
+
+            // Telegram -> direct или proxy
+            val tgTag = if (tgDirect) "direct" else "proxy"
             rules.put(JSONObject().apply {
                 put("type", "field")
                 put("domain", JSONArray(TELEGRAM_DOMAINS))
@@ -926,67 +691,30 @@ object VlessParser {
                 put("outboundTag", tgTag)
             })
 
-            rules.put(JSONObject().apply {
-                put("type", "field")
-                put("ip", JSONArray(GOOGLE_IP_CIDRS))
-                put("outboundTag", aiTag)
-            })
-
-            rules.put(JSONObject().apply {
-                put("type", "field")
-                put("domain", JSONArray(AI_AND_SOCIAL_DOMAINS))
-                put("outboundTag", aiTag)
-            })
-
+            // FakeDNS адреса всегда идут через proxy
             rules.put(JSONObject().apply {
                 put("type", "field")
                 put("ip", JSONArray().put("198.18.0.0/15"))
-                put("outboundTag", aiTag)
+                put("outboundTag", "proxy")
             })
 
-            if (smartBypass) {
+            if (splitRu) {
                 rules.put(JSONObject().apply {
                     put("type", "field")
                     put("domain", JSONArray(DIRECT_DOMAINS))
                     put("outboundTag", "direct")
                 })
-
-                rules.put(JSONObject().apply {
-                    put("type", "field")
-                    put("ip", JSONArray(VOICE_IP_CIDRS))
-                    put("outboundTag", "proxy")
-                })
-                rules.put(JSONObject().apply {
-                    put("type", "field")
-                    put("inboundTag", JSONArray().put("socks-in"))
-                    put("network", "udp")
-                    put("port", "50000-65535,19294-19344")
-                    put("outboundTag", "proxy")
-                })
-
-                rules.put(JSONObject().apply {
-                    put("type", "field")
-                    put("network", "tcp,udp")
-                    put("outboundTag", "direct")
-                })
-            } else {
-                if (splitRu) {
-                    rules.put(JSONObject().apply {
-                        put("type", "field")
-                        put("domain", JSONArray(DIRECT_DOMAINS))
-                        put("outboundTag", "direct")
-                    })
-                }
-                rules.put(JSONObject().apply {
-                    put("type", "field")
-                    put("network", "tcp,udp")
-                    put("outboundTag", aiTag)
-                })
             }
+
+            rules.put(JSONObject().apply {
+                put("type", "field")
+                put("network", "tcp,udp")
+                put("outboundTag", if (onlyTargetServices) "direct" else "proxy")
+            })
         } else {
             rules.put(JSONObject().apply {
                 put("type", "field")
-                put("ip", JSONArray().put("77.88.8.8/32").put("77.88.8.1/32").put("1.1.1.1/32").put("8.8.8.8/32"))
+                put("ip", JSONArray().put("77.88.8.8/32").put("1.1.1.1/32"))
                 put("outboundTag", "direct")
             })
             rules.put(JSONObject().apply {
@@ -1002,33 +730,6 @@ object VlessParser {
         })
 
         return root.toString(2)
-    }
-
-    private fun buildWarpOutbound(warp: WarpAccount, tagName: String, dialerTag: String): JSONObject {
-        val reservedArr = JSONArray()
-        warp.reserved.forEach { reservedArr.put(it) }
-
-        return JSONObject().apply {
-            put("tag", tagName)
-            put("protocol", "wireguard")
-            put("settings", JSONObject().apply {
-                put("secretKey", warp.privateKey)
-                put("address", JSONArray().put(warp.ipv4))
-                put("peers", JSONArray().put(JSONObject().apply {
-                    put("publicKey", warp.peerPublicKey)
-                    put("endpoint", warp.endpoint)
-                    put("keepAlive", 25)
-                }))
-                put("mtu", 1280)
-                put("reserved", reservedArr)
-                put("domainStrategy", "ForceIPv4")
-            })
-            put("streamSettings", JSONObject().apply {
-                put("sockopt", JSONObject().apply {
-                    put("dialerProxy", dialerTag)
-                })
-            })
-        }
     }
 
     private fun buildDirectOutbound(): JSONObject {
