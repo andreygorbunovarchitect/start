@@ -30,79 +30,69 @@ data class TestedNode(
     val node: VlessNode,
     val pingMs: Long,
     val speedKbps: Long = 0L,
-    val countryCode: String = "",
-    val geminiOk: Boolean = false,
-    val flowOk: Boolean = false,
-    val gptOk: Boolean = false,
     val ytOk: Boolean = false,
     val metaOk: Boolean = false,
-    val tgOk: Boolean = false,
-    val waOk: Boolean = false
+    val tgOk: Boolean = false
 ) {
-    val isTcpReality: Boolean
-        get() = node.security == "reality" && (node.network == "tcp" || node.network == "raw")
+    val allThreeWork: Boolean
+        get() = ytOk && metaOk && tgOk
 
-    val hasGeminiAccess: Boolean
-        get() = geminiOk || flowOk
-
-    val allWork: Boolean
-        get() = hasGeminiAccess && gptOk && ytOk && metaOk && tgOk && waOk
+    val openCount: Int
+        get() = (if (ytOk) 1 else 0) + (if (metaOk) 1 else 0) + (if (tgOk) 1 else 0)
 
     fun speedLabel(): String {
         if (speedKbps <= 0L) return ""
         val mbps = speedKbps / 1000.0
         return if (mbps >= 1.0) {
-            String.format(Locale.US, " • %.1f Мбит/с", mbps)
+            String.format(Locale.US, "%.1f Мбит/с", mbps)
         } else {
-            " • ${speedKbps} Кбит/с"
+            "$speedKbps Кбит/с"
         }
     }
 
     fun priorityTier(): Int {
-        val fast = speedKbps == 0L || speedKbps >= 1200L
         return when {
-            fast && isTcpReality && hasGeminiAccess && gptOk && ytOk && metaOk -> 0
-            fast && hasGeminiAccess && (gptOk || ytOk || metaOk) -> 1
-            hasGeminiAccess -> 2
-            fast && (gptOk || ytOk || metaOk || tgOk) -> 3
+            allThreeWork && speedKbps >= 1000L -> 0
+            allThreeWork -> 1
+            openCount == 2 -> 2
+            openCount == 1 -> 3
             else -> 4
         }
     }
 
     fun capabilitiesTag(): String {
-        if (allWork) return "(ВСЕ: ИИ, YT, Meta, TG, WA)"
         val tags = mutableListOf<String>()
-        if (hasGeminiAccess && gptOk) {
-            tags.add("ИИ")
-        } else {
-            if (hasGeminiAccess) tags.add("Gemini")
-            if (gptOk) tags.add("GPT")
-        }
-        if (ytOk) tags.add("YT")
+        if (ytOk) tags.add("YouTube")
         if (metaOk) tags.add("Meta")
-        if (tgOk) tags.add("TG")
-        if (waOk) tags.add("WA")
-        return if (tags.isEmpty()) "(Базовый)" else "(${tags.joinToString(", ")})"
+        if (tgOk) tags.add("Telegram")
+        return if (tags.isEmpty()) "Базовый" else tags.joinToString(" • ")
     }
 
     fun shortTitle(): String {
-        val cc = if (countryCode.isNotBlank()) "[$countryCode] " else ""
-        return "$cc${node.name.take(20)} ${capabilitiesTag()}${speedLabel()}"
+        val sp = speedLabel()
+        val spPart = if (sp.isNotEmpty()) " • $sp" else ""
+        return "${node.name.take(22)} (${capabilitiesTag()})$spPart"
     }
 
     fun listItemLabel(index: Int, isSelected: Boolean): String {
-        val mark = if (isSelected) "▶ " else ""
-        val cc = if (countryCode.isNotBlank()) "[$countryCode] " else ""
-        return "$mark#${index + 1} • ${pingMs}мс${speedLabel()} • $cc${node.name.take(18)}\n" +
-            "    ${capabilitiesTag()} • ${node.protocol}/${node.security}/${node.network}"
+        val mark = if (isSelected) "● " else "○ "
+        val sp = speedLabel()
+        val metrics = buildString {
+            if (pingMs > 0) append("${pingMs} мс")
+            if (sp.isNotEmpty()) {
+                if (isNotEmpty()) append(" • ")
+                append(sp)
+            }
+            if (isEmpty()) append("без замера")
+        }
+        return "$mark#${index + 1}  ${node.name.take(26)}\n" +
+            "    ${capabilitiesTag()}  |  $metrics  |  ${node.protocol}/${node.security}"
     }
 }
 
 object ServerScanner {
 
     const val PREFS_NAME = "xray_prefs"
-
-    private val BAD_GEO_CODES = setOf("RU", "BY", "CN", "HK", "IR", "KP", "SY", "CU")
 
     private val scanningFlag = AtomicBoolean(false)
     private val cancelFlag = AtomicBoolean(false)
@@ -123,9 +113,7 @@ object ServerScanner {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val saved = prefs.getString("sub_url", "").orEmpty()
         if (saved.isBlank()) return getDefaultSubText()
-        if (saved.contains("Leon406", true) ||
-            (!saved.contains("0xRadikal", true) && saved.contains("igareck", true))
-        ) {
+        if (saved.contains("Leon406", true)) {
             val fresh = getDefaultSubText()
             prefs.edit().putString("sub_url", fresh).apply()
             return fresh
@@ -134,37 +122,17 @@ object ServerScanner {
         return if (deduped.isNotEmpty()) deduped.joinToString("\n") else getDefaultSubText()
     }
 
-    fun isAiFilterEnabled(context: Context): Boolean =
+    fun isOnlyTargetsEnabled(context: Context): Boolean =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getBoolean("ai_country_filter", true)
-
-    fun isSmartBypassEnabled(context: Context): Boolean =
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getBoolean("smart_bypass", true)
+            .getBoolean("only_targets", true)
 
     fun isSplitRuEnabled(context: Context): Boolean =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .getBoolean("split_ru", true)
 
-    fun isBlockQuicEnabled(context: Context): Boolean =
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getBoolean("block_quic", true)
-
-    fun isBlockIpv6Enabled(context: Context): Boolean =
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getBoolean("block_ipv6", false)
-
-    fun isLocalDpiEnabled(context: Context): Boolean =
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getBoolean("local_dpi", true)
-
     fun isTgDirectEnabled(context: Context): Boolean =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .getBoolean("tg_direct", false)
-
-    fun getDpiProfileIndex(context: Context): Int =
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getInt("dpi_profile", 0)
 
     fun hasForeignVpnActive(context: Context): Boolean {
         if (BypassVpnService.isRunning) return false
@@ -188,14 +156,9 @@ object ServerScanner {
                 put("uri", item.node.rawUri)
                 put("ping", item.pingMs)
                 put("speed", item.speedKbps)
-                put("cc", item.countryCode)
-                put("gemini", item.hasGeminiAccess)
-                put("flow", item.flowOk)
-                put("gpt", item.gptOk)
                 put("yt", item.ytOk)
                 put("meta", item.metaOk)
                 put("tg", item.tgOk)
-                put("wa", item.waOk)
             })
         }
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
@@ -214,28 +177,14 @@ object ServerScanner {
             for (i in 0 until arr.length()) {
                 val obj = arr.getJSONObject(i)
                 val node = VlessParser.parseVlessUri(obj.optString("uri")) ?: continue
-                val ping = obj.optLong("ping", 999L)
-                if (ping > 3600L) continue
-                val flow = obj.optBoolean("flow", false)
-                val gemini = obj.optBoolean("gemini", false) || flow
-                val gpt = obj.optBoolean("gpt", false)
-                val yt = obj.optBoolean("yt", false)
-                val meta = obj.optBoolean("meta", false)
-                val tg = obj.optBoolean("tg", false)
-                val wa = obj.optBoolean("wa", false)
                 result.add(
                     TestedNode(
                         node = node,
-                        pingMs = ping,
+                        pingMs = obj.optLong("ping", -1L),
                         speedKbps = obj.optLong("speed", 0L),
-                        countryCode = obj.optString("cc", ""),
-                        geminiOk = gemini,
-                        flowOk = flow,
-                        gptOk = gpt,
-                        ytOk = yt,
-                        metaOk = meta,
-                        tgOk = tg,
-                        waOk = wa
+                        ytOk = obj.optBoolean("yt", false),
+                        metaOk = obj.optBoolean("meta", false),
+                        tgOk = obj.optBoolean("tg", false)
                     )
                 )
             }
@@ -247,9 +196,6 @@ object ServerScanner {
     fun saveSelectedNode(context: Context, tested: TestedNode) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
             .putString("selected_vless", tested.node.rawUri)
-            .putString("selected_tag", tested.capabilitiesTag())
-            .putString("selected_cc", tested.countryCode)
-            .putLong("selected_ping", tested.pingMs)
             .apply()
     }
 
@@ -259,24 +205,29 @@ object ServerScanner {
         val list = loadWorkingList(context)
         if (uri.isNotBlank()) {
             list.firstOrNull { it.node.rawUri == uri }?.let { return it }
+            VlessParser.parseVlessUri(uri, isCuratedSource = true)?.let { parsed ->
+                return TestedNode(node = parsed, pingMs = -1L)
+            }
         }
         return list.firstOrNull()
     }
 
-    fun quickLiveCheckNode(context: Context, node: VlessNode, tempPort: Int, timeoutMs: Int = 3500): Long {
+    fun quickLiveCheckNode(context: Context, node: VlessNode, tempPort: Int, timeoutMs: Int = 2800): Long {
         val xrayBin = File(context.applicationInfo.nativeLibraryDir, "libxray.so")
         if (!xrayBin.exists()) return -1L
 
         val testConfigFile = File(context.cacheDir, "xray_live_$tempPort.json")
         testConfigFile.writeText(
-            VlessParser.buildXrayConfig(node = node, socksPort = tempPort, useLocalDpi = false, isTestMode = true)
+            VlessParser.buildXrayConfig(node = node, socksPort = tempPort, isTestMode = true)
         )
 
         var proc: Process? = null
         return try {
-            proc = ProcessBuilder(xrayBin.absolutePath, "run", "-c", testConfigFile.absolutePath)
+            val pb = ProcessBuilder(xrayBin.absolutePath, "run", "-c", testConfigFile.absolutePath)
                 .redirectErrorStream(true)
-                .start()
+            pb.environment()["TMPDIR"] = context.cacheDir.absolutePath
+            pb.environment()["HOME"] = context.filesDir.absolutePath
+            proc = pb.start()
 
             var portReady = false
             for (i in 0 until 10) {
@@ -306,8 +257,7 @@ object ServerScanner {
 
     fun scanAll(
         context: Context,
-        rawInput: String = getSavedSubText(context),
-        filterAiCountries: Boolean = isAiFilterEnabled(context)
+        rawInput: String = getSavedSubText(context)
     ): List<TestedNode> {
         if (!scanningFlag.compareAndSet(false, true)) {
             return loadWorkingList(context)
@@ -316,7 +266,7 @@ object ServerScanner {
 
         try {
             if (hasForeignVpnActive(context)) {
-                BypassVpnService.log("ВНИМАНИЕ: включён другой VPN! Отключите его перед автопоиском.")
+                BypassVpnService.log("ВНИМАНИЕ: на телефоне включён сторонний VPN. Отключите его перед поиском.")
             }
 
             val lines = rawInput.lines().map { it.trim() }.filter { it.isNotEmpty() }.distinct()
@@ -336,9 +286,9 @@ object ServerScanner {
             }
 
             if (urls.isNotEmpty() && !cancelFlag.get()) {
-                notifyProgress("Загрузка баз (${urls.size})...")
-                BypassVpnService.log("Загрузка ${urls.size} баз(ы) с GitHub...")
-                val dlPool = Executors.newFixedThreadPool(minOf(urls.size, 8))
+                notifyProgress("Загрузка списков (${urls.size})...")
+                BypassVpnService.log("Загрузка ${urls.size} источников...")
+                val dlPool = Executors.newFixedThreadPool(minOf(urls.size, 6))
                 try {
                     val futures = urls.map { u ->
                         dlPool.submit(Callable {
@@ -371,33 +321,26 @@ object ServerScanner {
 
             if (cancelFlag.get()) return emptyList()
 
-            var uniqueNodes = allParsed.values.toList()
-            BypassVpnService.log("Всего валидных ключей: ${uniqueNodes.size}")
-
-            if (filterAiCountries) {
-                val before = uniqueNodes.size
-                uniqueNodes = uniqueNodes.filterNot { VlessParser.isGeoBlockedForAi(it) }
-                BypassVpnService.log("После фильтра стран для ИИ: ${uniqueNodes.size} (отсеяно ${before - uniqueNodes.size})")
-            }
-
+            val uniqueNodes = allParsed.values.toList()
+            BypassVpnService.log("Валидных ключей: ${uniqueNodes.size}")
             if (uniqueNodes.isEmpty()) {
-                BypassVpnService.log("ОШИБКА: подходящих ключей не найдено.")
+                BypassVpnService.log("Подходящих ключей не найдено.")
                 return emptyList()
             }
 
-            val ruCompatPool = uniqueNodes.filter { it.isCurated }.shuffled().take(320)
-            val foreignPool = uniqueNodes.filter { !it.isCurated }.shuffled().take(220)
+            val ruCompatPool = uniqueNodes.filter { it.isCurated }.shuffled().take(240)
+            val foreignPool = uniqueNodes.filter { !it.isCurated }.shuffled().take(120)
             val candidates = (ruCompatPool + foreignPool).distinctBy { it.rawUri }
 
-            notifyProgress("TCP-пинг ${candidates.size} узлов...")
-            BypassVpnService.log("Этап 1/2: TCP-пинг ${candidates.size} узлов (РФ-базы: ${ruCompatPool.size}, зарубежные: ${foreignPool.size})...")
-            val tcpPool = Executors.newFixedThreadPool(40)
+            notifyProgress("TCP-проверка ${candidates.size} узлов...")
+            BypassVpnService.log("Этап 1/2: TCP-проверка ${candidates.size} узлов...")
+            val tcpPool = Executors.newFixedThreadPool(36)
             val tcpAlive = try {
                 val futures = candidates.map { node ->
                     tcpPool.submit(Callable {
                         if (cancelFlag.get()) return@Callable null
-                        val ping = tcpPing(node.host, node.port, 1200)
-                        if (ping in 0..1400) node to ping else null
+                        val ping = tcpPing(node.host, node.port, 1100)
+                        if (ping in 0..1300) node to ping else null
                     })
                 }
                 futures.mapNotNull {
@@ -408,7 +351,7 @@ object ServerScanner {
             }
 
             if (cancelFlag.get()) return emptyList()
-            BypassVpnService.log("Ответили по TCP: ${tcpAlive.size}. Этап 2A: быстрый отсев через Google...")
+            BypassVpnService.log("Ответили по TCP: ${tcpAlive.size}. Этап 2/2: проверка YouTube, Meta и Telegram...")
             if (tcpAlive.isEmpty()) return emptyList()
 
             val curatedAlive = tcpAlive.filter { it.first.isCurated }.map { it.first }.shuffled()
@@ -416,34 +359,31 @@ object ServerScanner {
             val interleaved = ArrayList<VlessNode>()
             var iCur = 0
             var iFor = 0
-            while ((iCur < curatedAlive.size || iFor < foreignAlive.size) && interleaved.size < 260) {
-                repeat(2) { if (iCur < curatedAlive.size && interleaved.size < 260) interleaved.add(curatedAlive[iCur++]) }
-                if (iFor < foreignAlive.size && interleaved.size < 260) interleaved.add(foreignAlive[iFor++])
+            while ((iCur < curatedAlive.size || iFor < foreignAlive.size) && interleaved.size < 160) {
+                repeat(2) { if (iCur < curatedAlive.size && interleaved.size < 160) interleaved.add(curatedAlive[iCur++]) }
+                if (iFor < foreignAlive.size && interleaved.size < 160) interleaved.add(foreignAlive[iFor++])
             }
 
             val verified = Collections.synchronizedList(mutableListOf<TestedNode>())
-            val fallbackLive = Collections.synchronizedList(mutableListOf<TestedNode>())
-            val gemCount = AtomicInteger(0)
+            val allThreeCount = AtomicInteger(0)
             val doneCount = AtomicInteger(0)
             val firstDiagErr = AtomicReference<String?>(null)
 
-            val batchSize = 24
+            val batchSize = 20
             var batchPortBase = 10900
             val batches = interleaved.chunked(batchSize)
 
             for (batch in batches) {
                 if (cancelFlag.get()) break
-                if (gemCount.get() >= 5 && verified.size >= 8) break
-                if (verified.size >= 16) break
+                if (allThreeCount.get() >= 8 || verified.size >= 14) break
 
-                testBatchTwoStage(
+                testBatch(
                     context = context,
                     batch = batch,
                     basePort = batchPortBase,
                     totalPlanned = interleaved.size,
                     verified = verified,
-                    fallbackLive = fallbackLive,
-                    gemCount = gemCount,
+                    allThreeCount = allThreeCount,
                     doneCount = doneCount,
                     firstDiagErr = firstDiagErr
                 )
@@ -452,16 +392,15 @@ object ServerScanner {
 
             if (cancelFlag.get()) return emptyList()
 
-            val combined = if (verified.isNotEmpty()) verified else fallbackLive
-            if (combined.isEmpty()) {
-                BypassVpnService.log("Живых серверов не найдено. Нажмите «Автопоиск» ещё раз.")
+            if (verified.isEmpty()) {
+                BypassVpnService.log("Рабочих серверов для YouTube/Meta/Telegram не найдено.")
                 firstDiagErr.get()?.let { err ->
-                    BypassVpnService.log("Диагностика теста: $err")
+                    BypassVpnService.log("Последняя ошибка: $err")
                 }
                 return emptyList()
             }
 
-            val sorted = combined.sortedWith(
+            val sorted = verified.sortedWith(
                 compareBy<TestedNode>({ it.priorityTier() }, { -it.speedKbps }, { it.pingMs })
             ).take(15)
 
@@ -470,8 +409,8 @@ object ServerScanner {
 
             val best = sorted[0]
             BypassVpnService.log(
-                "ГОТОВО! Найдено ${sorted.size} (Gemini: ${sorted.count { it.hasGeminiAccess }}). " +
-                    "Поток #1: ${best.shortTitle()} • ${best.pingMs}мс"
+                "Готово! Найдено серверов: ${sorted.size} (все 3 сервиса: ${sorted.count { it.allThreeWork }}). " +
+                    "Выбран: ${best.shortTitle()} • ${best.pingMs} мс"
             )
             return sorted
         } finally {
@@ -480,14 +419,13 @@ object ServerScanner {
         }
     }
 
-    private fun testBatchTwoStage(
+    private fun testBatch(
         context: Context,
         batch: List<VlessNode>,
         basePort: Int,
         totalPlanned: Int,
         verified: MutableList<TestedNode>,
-        fallbackLive: MutableList<TestedNode>,
-        gemCount: AtomicInteger,
+        allThreeCount: AtomicInteger,
         doneCount: AtomicInteger,
         firstDiagErr: AtomicReference<String?>
     ) {
@@ -504,19 +442,21 @@ object ServerScanner {
 
         var proc: Process? = null
         try {
-            proc = ProcessBuilder(xrayBin.absolutePath, "run", "-c", testConfigFile.absolutePath)
+            val pb = ProcessBuilder(xrayBin.absolutePath, "run", "-c", testConfigFile.absolutePath)
                 .redirectErrorStream(true)
-                .start()
+            pb.environment()["TMPDIR"] = context.cacheDir.absolutePath
+            pb.environment()["HOME"] = context.filesDir.absolutePath
+            proc = pb.start()
 
             var portReady = false
-            for (i in 0 until 15) {
+            for (i in 0 until 12) {
                 if (cancelFlag.get()) return
                 if (!proc.isAlive) {
                     val out = try { proc.inputStream.bufferedReader().readText().take(200) } catch (_: Exception) { "" }
                     if (batch.size > 1) {
                         val mid = batch.size / 2
-                        testBatchTwoStage(context, batch.subList(0, mid), basePort, totalPlanned, verified, fallbackLive, gemCount, doneCount, firstDiagErr)
-                        testBatchTwoStage(context, batch.subList(mid, batch.size), basePort + mid, totalPlanned, verified, fallbackLive, gemCount, doneCount, firstDiagErr)
+                        testBatch(context, batch.subList(0, mid), basePort, totalPlanned, verified, allThreeCount, doneCount, firstDiagErr)
+                        testBatch(context, batch.subList(mid, batch.size), basePort + mid, totalPlanned, verified, allThreeCount, doneCount, firstDiagErr)
                     } else {
                         firstDiagErr.compareAndSet(null, "xray error: $out")
                         doneCount.incrementAndGet()
@@ -530,11 +470,12 @@ object ServerScanner {
                 Thread.sleep(100)
             }
             if (!portReady) {
-                firstDiagErr.compareAndSet(null, "xray не открыл пакетный порт $basePort")
+                firstDiagErr.compareAndSet(null, "xray не открыл порт $basePort")
                 doneCount.addAndGet(batch.size)
                 return
             }
 
+            // Этап 2A: быстрая проверка прохождения TLS через узел
             val gatePool = Executors.newFixedThreadPool(minOf(batch.size, 10))
             val aliveInBatch = Collections.synchronizedList(mutableListOf<Triple<VlessNode, Int, Long>>())
             try {
@@ -543,18 +484,18 @@ object ServerScanner {
                         if (cancelFlag.get()) return@submit
                         val port = basePort + idx
                         val t0 = System.currentTimeMillis()
-                        val (resp, err) = socks5hHttpsGet(port, "www.gstatic.com", "/generate_204", 2600, maxBodyBytes = 0)
+                        val (resp, err) = socks5hHttpsGet(port, "www.gstatic.com", "/generate_204", 2200, maxBodyBytes = 0)
                         val dt = (System.currentTimeMillis() - t0).coerceAtLeast(1L)
                         val done = doneCount.incrementAndGet()
 
-                        if (resp != null && resp.code in 200..399 && dt <= 2800L) {
+                        if (resp != null && resp.code in 200..399 && dt <= 2400L) {
                             aliveInBatch.add(Triple(node, port, dt))
                         } else if (!err.isNullOrBlank()) {
-                            firstDiagErr.compareAndSet(null, "base test (${node.host}): $err")
+                            firstDiagErr.compareAndSet(null, "${node.host}: $err")
                         }
 
-                        if (done % 12 == 0 || done == totalPlanned) {
-                            notifyProgress("Отбор $done/$totalPlanned (Gem: ${gemCount.get()})")
+                        if (done % 10 == 0 || done == totalPlanned) {
+                            notifyProgress("Проверка $done/$totalPlanned (найдено: ${verified.size})")
                         }
                     }
                 }
@@ -567,22 +508,21 @@ object ServerScanner {
 
             if (aliveInBatch.isEmpty() || cancelFlag.get()) return
 
+            // Этап 2B: проверка YouTube, Meta, Telegram и скорости на живых узлах
             val deepPool = Executors.newFixedThreadPool(minOf(aliveInBatch.size, 4))
             try {
                 val deepTasks = aliveInBatch.map { (node, port, pingMs) ->
                     deepPool.submit {
                         if (cancelFlag.get()) return@submit
-                        val res = deepProbeAliveNode(node, port, pingMs)
-                        if (res.verified != null) {
-                            verified.add(res.verified)
-                            if (res.verified.hasGeminiAccess) gemCount.incrementAndGet()
-                            val cc = if (res.verified.countryCode.isNotBlank()) "[${res.verified.countryCode}] " else ""
+                        val tested = probeTargetServices(node, port, pingMs)
+                        if (tested != null) {
+                            verified.add(tested)
+                            if (tested.allThreeWork) allThreeCount.incrementAndGet()
+                            val sp = tested.speedLabel().let { if (it.isNotEmpty()) " • $it" else "" }
                             BypassVpnService.log(
-                                "✓ [${verified.size}] ${res.verified.pingMs}мс${res.verified.speedLabel()} | $cc${node.name.take(18)} ${res.verified.capabilitiesTag()}"
+                                "✓ [${verified.size}] ${tested.pingMs} мс$sp | ${node.name.take(20)} | ${tested.capabilitiesTag()}"
                             )
-                            notifyProgress("Найдено: ${verified.size} (Gem: ${gemCount.get()})")
-                        } else if (res.fallback != null && fallbackLive.size < 10) {
-                            fallbackLive.add(res.fallback)
+                            notifyProgress("Найдено: ${verified.size}")
                         }
                     }
                 }
@@ -600,45 +540,7 @@ object ServerScanner {
         }
     }
 
-    private data class ProbeResult(
-        val verified: TestedNode?,
-        val fallback: TestedNode?
-    )
-
-    private fun deepProbeAliveNode(node: VlessNode, socksPort: Int, pingMs: Long): ProbeResult {
-        var countryCode = ""
-        val (tr, _) = socks5hHttpsGet(socksPort, "chatgpt.com", "/cdn-cgi/trace", 1800, maxBodyBytes = 2048)
-        if (tr != null && tr.code == 200) {
-            countryCode = Regex("loc=([A-Za-z]{2})").find(tr.body)?.groupValues?.get(1)?.uppercase().orEmpty()
-        }
-        val badGeo = countryCode.isNotBlank() && countryCode in BAD_GEO_CODES
-
-        var geminiOk = false
-        if (!badGeo && !cancelFlag.get()) {
-            val (gemResp, _) = socks5hHttpsGet(socksPort, "gemini.google.com", "/app", 2400, maxBodyBytes = 6144)
-            if (gemResp != null) {
-                val bodyL = gemResp.body.lowercase()
-                val locL = gemResp.location.lowercase()
-                val googleThinksRu = bodyL.contains("\"gl\":\"ru\"") ||
-                    bodyL.contains("\"country\":\"ru\"") ||
-                    bodyL.contains("isn't available in your country") ||
-                    bodyL.contains("not available in your country") ||
-                    bodyL.contains("country_not_supported") ||
-                    bodyL.contains("unusual traffic")
-
-                geminiOk = when {
-                    gemResp.code == 200 -> !googleThinksRu
-                    gemResp.code in 300..399 ->
-                        !locL.contains("/faq") &&
-                            !locL.contains("/sorry") &&
-                            !locL.contains("unsupported") &&
-                            !locL.contains("support.google.com") &&
-                            !locL.contains("gl=ru")
-                    else -> false
-                }
-            }
-        }
-
+    private fun probeTargetServices(node: VlessNode, socksPort: Int, pingMs: Long): TestedNode? {
         var ytOk = false
         if (!cancelFlag.get()) {
             val (ytResp, _) = socks5hHttpsGet(socksPort, "www.youtube.com", "/generate_204", 1800, maxBodyBytes = 0)
@@ -648,47 +550,37 @@ object ServerScanner {
                 )
         }
 
+        var metaOk = false
+        if (!cancelFlag.get()) {
+            val (metaResp, _) = socks5hHttpsGet(socksPort, "www.instagram.com", "/", 1800, maxBodyBytes = 0)
+            metaOk = metaResp != null && metaResp.code in 200..399
+        }
+
         var tgOk = false
         if (!cancelFlag.get()) {
             val (tgResp, _) = socks5hHttpsGet(socksPort, "api.telegram.org", "/", 1600, maxBodyBytes = 0)
             tgOk = tgResp != null && tgResp.code in 200..404
         }
 
+        if (!ytOk && !metaOk && !tgOk) return null
+
         var speedKbps = 0L
         if (!cancelFlag.get()) {
             val t0 = System.currentTimeMillis()
-            val (spResp, _) = socks5hHttpsGet(socksPort, "speed.cloudflare.com", "/__down?bytes=65536", 2400, maxBodyBytes = 65536)
+            val (spResp, _) = socks5hHttpsGet(socksPort, "speed.cloudflare.com", "/__down?bytes=65536", 2200, maxBodyBytes = 65536)
             val dt = (System.currentTimeMillis() - t0).coerceAtLeast(1L)
             if (spResp != null && spResp.code == 200 && spResp.bytesRead > 4096) {
                 speedKbps = (spResp.bytesRead * 8L) / dt
             }
         }
 
-        val baseFallback = if (!badGeo) {
-            TestedNode(node = node, pingMs = pingMs, speedKbps = speedKbps, countryCode = countryCode)
-        } else {
-            null
-        }
-
-        if (!geminiOk && !ytOk && !tgOk) {
-            return ProbeResult(null, baseFallback)
-        }
-
-        return ProbeResult(
-            verified = TestedNode(
-                node = node,
-                pingMs = pingMs,
-                speedKbps = speedKbps,
-                countryCode = countryCode,
-                geminiOk = geminiOk,
-                flowOk = geminiOk,
-                gptOk = !badGeo && geminiOk,
-                ytOk = ytOk,
-                metaOk = !badGeo && (geminiOk || ytOk),
-                tgOk = tgOk,
-                waOk = tgOk
-            ),
-            fallback = baseFallback
+        return TestedNode(
+            node = node,
+            pingMs = pingMs,
+            speedKbps = speedKbps,
+            ytOk = ytOk,
+            metaOk = metaOk,
+            tgOk = tgOk
         )
     }
 
@@ -708,7 +600,6 @@ object ServerScanner {
     private data class SimpleHttpResponse(
         val code: Int,
         val location: String,
-        val body: String,
         val bytesRead: Int
     )
 
@@ -774,7 +665,6 @@ object ServerScanner {
             val httpReq = "GET $path HTTP/1.1\r\n" +
                 "Host: $host\r\n" +
                 "User-Agent: Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36\r\n" +
-                "Accept-Language: en-US,en;q=0.9\r\n" +
                 "Connection: close\r\n\r\n"
             val sslOut = sslSocket.getOutputStream()
             sslOut.write(httpReq.toByteArray(Charsets.UTF_8))
@@ -817,12 +707,9 @@ object ServerScanner {
                 }
             }
 
-            var body = ""
             var totalBytes = 0
             if (maxBodyBytes > 0 && statusCode != 204 && statusCode !in 300..399) {
                 val limit = if (contentLength in 0..maxBodyBytes) contentLength else maxBodyBytes
-                val saveText = maxBodyBytes <= 8192
-                val bodyBuf = if (saveText) ByteArrayOutputStream() else null
                 val chunk = ByteArray(4096)
                 try {
                     while (totalBytes < limit) {
@@ -830,16 +717,12 @@ object ServerScanner {
                         val n = sslIn.read(chunk, 0, toRead)
                         if (n <= 0) break
                         totalBytes += n
-                        bodyBuf?.write(chunk, 0, n)
                     }
                 } catch (_: SocketTimeoutException) {
                 }
-                if (bodyBuf != null) {
-                    body = bodyBuf.toString("UTF-8")
-                }
             }
 
-            Pair(SimpleHttpResponse(statusCode, location, body, totalBytes), null)
+            Pair(SimpleHttpResponse(statusCode, location, totalBytes), null)
         } catch (e: Exception) {
             Pair(null, "${e.javaClass.simpleName}: ${e.message}")
         } finally {
@@ -877,7 +760,7 @@ object ServerScanner {
             connectTimeout = 10000
             readTimeout = 12000
             requestMethod = "GET"
-            setRequestProperty("User-Agent", "MyBypassXray/4.9")
+            setRequestProperty("User-Agent", "MyBypassXray/5.0")
         }
         return try {
             val code = conn.responseCode
