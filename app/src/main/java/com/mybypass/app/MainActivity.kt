@@ -5,6 +5,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -13,39 +14,50 @@ import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
-import android.widget.AdapterView
-import android.widget.ArrayAdapter
 import android.widget.Button
-import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.widget.SwitchCompat
+import androidx.core.view.WindowCompat
 
 class MainActivity : AppCompatActivity() {
 
-    private lateinit var statusView: TextView
-    private lateinit var selectedServerView: TextView
+    // Палитра: тёплый белый, лесной зелёный и кофейно-коричневый
+    private val colorBg = Color.parseColor("#F7F5F0")
+    private val colorCard = Color.parseColor("#FFFFFF")
+    private val colorBorder = Color.parseColor("#E3DAD1")
+    private val colorGreenPrimary = Color.parseColor("#2E5A36")
+    private val colorGreenSoft = Color.parseColor("#E6F0E8")
+    private val colorGreenText = Color.parseColor("#214728")
+    private val colorBrownDark = Color.parseColor("#3E2A22")
+    private val colorBrownMid = Color.parseColor("#6D5347")
+    private val colorBrownBtn = Color.parseColor("#5C4033")
+    private val colorSand = Color.parseColor("#EFEAE2")
+    private val colorStopTerracotta = Color.parseColor("#8B3A2B")
+    private val colorSearchOchre = Color.parseColor("#A4682A")
+    private val colorConsoleBg = Color.parseColor("#2A1F1A")
+    private val colorConsoleText = Color.parseColor("#EDE6DC")
+
+    private lateinit var statusPill: TextView
+    private lateinit var serverNameView: TextView
+    private lateinit var serverMetaView: TextView
+    private lateinit var badgesRow: LinearLayout
     private lateinit var toggleBtn: Button
-    private lateinit var findBtn: Button
+    private lateinit var prevBtn: Button
     private lateinit var nextBtn: Button
     private lateinit var listBtn: Button
+    private lateinit var findBtn: Button
     private lateinit var subInput: EditText
-    private lateinit var warpCheck: CheckBox
-    private lateinit var localDpiCheck: CheckBox
-    private lateinit var dpiProfileSpinner: Spinner
-    private lateinit var tgDirectCheck: CheckBox
-    private lateinit var smartBypassCheck: CheckBox
-    private lateinit var aiCountryCheck: CheckBox
-    private lateinit var splitRuCheck: CheckBox
-    private lateinit var blockQuicCheck: CheckBox
-    private lateinit var blockIpv6Check: CheckBox
+    private lateinit var onlyTargetsSwitch: SwitchCompat
+    private lateinit var splitRuSwitch: SwitchCompat
+    private lateinit var tgDirectSwitch: SwitchCompat
     private lateinit var logView: TextView
     private lateinit var logScroll: ScrollView
 
@@ -55,11 +67,10 @@ class MainActivity : AppCompatActivity() {
     private var pendingSkipCheck: Boolean = false
 
     private val subPresets = listOf(
-        "ВСЕ (13 баз)" to VlessParser.ALL_FREE_URLS.joinToString("\n"),
-        "Зарубежные (5)" to VlessParser.FOREIGN_FREE_URLS.joinToString("\n"),
-        "РФ-совмест. (8)" to VlessParser.RU_COMPATIBLE_URLS.joinToString("\n"),
-        "Reality Белые" to VlessParser.RU_COMPATIBLE_URLS[2],
-        "Zieng2 Lite" to VlessParser.RU_COMPATIBLE_URLS[4]
+        "Все базы (10)" to VlessParser.ALL_FREE_URLS.joinToString("\n"),
+        "РФ-совмест. (6)" to VlessParser.RU_COMPATIBLE_URLS.joinToString("\n"),
+        "Зарубежные (4)" to VlessParser.FOREIGN_FREE_URLS.joinToString("\n"),
+        "Очистить (свой ключ)" to ""
     )
 
     private val vpnPermissionLauncher = registerForActivityResult(
@@ -76,7 +87,7 @@ class MainActivity : AppCompatActivity() {
                 else -> startSelectedVpn(skip)
             }
         } else {
-            BypassVpnService.log("Пользователь отклонил разрешение на VPN.")
+            BypassVpnService.log("Разрешение на VPN отклонено.")
         }
     }
 
@@ -84,87 +95,136 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         BypassVpnService.initLogger(this)
 
+        window.statusBarColor = colorBg
+        window.navigationBarColor = colorBg
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = true
+            isAppearanceLightNavigationBars = true
+        }
+
         workingNodes = ServerScanner.loadWorkingList(this)
         selectedTested = ServerScanner.loadSelectedNode(this)
 
         val outerScroll = ScrollView(this).apply {
-            setBackgroundColor(Color.parseColor("#121212"))
+            setBackgroundColor(colorBg)
             isFillViewport = true
         }
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(36), dp(16), dp(24))
+            setPadding(dp(18), dp(28), dp(18), dp(28))
         }
         outerScroll.addView(root)
 
-        val title = TextView(this).apply {
+        // Шапка приложения
+        val headerRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(14))
+        }
+        val titleBlock = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        titleBlock.addView(TextView(this).apply {
             text = "VPN дяди Андрея"
             textSize = 22f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.WHITE)
-        }
-        root.addView(title)
+            setTextColor(colorBrownDark)
+        })
+        titleBlock.addView(TextView(this).apply {
+            text = "YouTube • Meta • Telegram"
+            textSize = 12.5f
+            setTextColor(colorBrownMid)
+        })
 
-        statusView = TextView(this).apply {
-            textSize = 14f
-            setPadding(0, dp(4), 0, dp(6))
-        }
-        root.addView(statusView)
-
-        selectedServerView = TextView(this).apply {
+        statusPill = TextView(this).apply {
             textSize = 12f
-            setTextColor(Color.parseColor("#B0BEC5"))
-            background = roundedBg("#1B1F24", dp(8).toFloat())
-            setPadding(dp(10), dp(8), dp(10), dp(8))
+            setTypeface(null, Typeface.BOLD)
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+        }
+
+        headerRow.addView(titleBlock, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        headerRow.addView(statusPill, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ))
+        root.addView(headerRow)
+
+        // Карточка активного сервера и переключения
+        val serverCard = createCard().apply {
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+        }
+        serverCard.addView(TextView(this).apply {
+            text = "АКТИВНЫЙ СЕРВЕР"
+            textSize = 11f
+            setTypeface(null, Typeface.BOLD)
+            letterSpacing = 0.08f
+            setTextColor(colorBrownMid)
+        })
+
+        serverNameView = TextView(this).apply {
+            textSize = 16.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(colorBrownDark)
+            setPadding(0, dp(4), 0, dp(2))
             setOnClickListener { showServerPickerDialog() }
         }
-        root.addView(selectedServerView, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { bottomMargin = dp(12) })
+        serverCard.addView(serverNameView)
 
+        serverMetaView = TextView(this).apply {
+            textSize = 12.5f
+            setTextColor(colorBrownMid)
+            setPadding(0, 0, 0, dp(8))
+        }
+        serverCard.addView(serverMetaView)
+
+        badgesRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, 0, 0, dp(12))
+        }
+        serverCard.addView(badgesRow)
+
+        val switchRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        prevBtn = createSecondaryButton("◀ Назад") { switchServerByStep(-1) }
+        listBtn = createSecondaryButton("Список (0)") { showServerPickerDialog() }
+        nextBtn = createSecondaryButton("Дальше ▶") { switchServerByStep(1) }
+
+        switchRow.addView(prevBtn, LinearLayout.LayoutParams(0, dp(40), 0.9f).apply { marginEnd = dp(6) })
+        switchRow.addView(listBtn, LinearLayout.LayoutParams(0, dp(40), 1.3f).apply { marginEnd = dp(6) })
+        switchRow.addView(nextBtn, LinearLayout.LayoutParams(0, dp(40), 0.9f))
+        serverCard.addView(switchRow)
+
+        root.addView(serverCard, cardParams())
+
+        // Главная кнопка подключения
         toggleBtn = Button(this).apply {
             textSize = 16f
+            isAllCaps = false
+            stateListAnimator = null
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
-            setPadding(dp(16), dp(14), dp(16), dp(14))
-            setOnClickListener {
-                if (BypassVpnService.isRunning || BypassVpnService.isAutoSearching) {
-                    stopVpnService()
-                } else {
-                    savePrefs()
-                    val input = subInput.text.toString().trim()
-                    val isSingleKey = !input.contains('\n') && (
-                        input.startsWith("vless://", true) ||
-                            input.startsWith("trojan://", true) ||
-                            input.startsWith("ss://", true)
-                        )
-                    if (isSingleKey) {
-                        val parsed = VlessParser.parseVlessUri(input, isCuratedSource = true)
-                        if (parsed != null) {
-                            val manual = TestedNode(node = parsed, pingMs = -1L)
-                            selectedTested = manual
-                            ServerScanner.saveSelectedNode(this@MainActivity, manual)
-                            refreshSelectedLabel()
-                            requestVpnAndRun(BypassVpnService.ACTION_START, skipCheck = true)
-                        } else {
-                            Toast.makeText(this@MainActivity, "Неверный формат ключа", Toast.LENGTH_SHORT).show()
-                        }
-                    } else if (selectedTested != null) {
-                        requestVpnAndRun(BypassVpnService.ACTION_START, skipCheck = false)
-                    } else {
-                        requestVpnAndRun(BypassVpnService.ACTION_RESCAN_AND_CONNECT)
-                    }
-                }
-            }
+            gravity = Gravity.CENTER
+            setOnClickListener { onMainToggleClicked() }
         }
         root.addView(toggleBtn, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT
-        ))
+            dp(54)
+        ).apply { bottomMargin = dp(14) })
 
-        root.addView(sectionLabel("Базы бесплатных серверов GitHub (13 баз) или свой ключ"))
+        // Карточка источников и поиска
+        val sourceCard = createCard().apply {
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+        }
+        sourceCard.addView(TextView(this).apply {
+            text = "ИСТОЧНИКИ СЕРВЕРОВ ИЛИ ЛИЧНЫЙ КЛЮЧ"
+            textSize = 11f
+            setTypeface(null, Typeface.BOLD)
+            letterSpacing = 0.08f
+            setTextColor(colorBrownMid)
+            setPadding(0, 0, 0, dp(8))
+        })
 
         val subScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
         val subRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -175,208 +235,141 @@ class MainActivity : AppCompatActivity() {
             })
         }
         subScroll.addView(subRow)
-        root.addView(subScroll)
+        sourceCard.addView(subScroll)
 
         subInput = EditText(this).apply {
             setText(ServerScanner.getSavedSubText(this@MainActivity))
-            hint = "Ссылки https://... или vless:// / trojan:// / ss://"
-            setTextColor(Color.WHITE)
-            setHintTextColor(Color.GRAY)
+            hint = "Вставьте ссылки на списки или личный ключ vless:// / trojan:// / ss://"
+            setTextColor(colorBrownDark)
+            setHintTextColor(Color.parseColor("#9C8A80"))
             typeface = Typeface.MONOSPACE
-            textSize = 11f
-            maxLines = 4
-            background = roundedBg("#1E1E1E", dp(8).toFloat())
-            setPadding(dp(10), dp(10), dp(10), dp(10))
+            textSize = 11.5f
+            maxLines = 3
+            background = roundedDrawable(colorBg, dp(10).toFloat(), colorBorder, dp(1))
+            setPadding(dp(12), dp(10), dp(12), dp(10))
         }
-        root.addView(subInput, LinearLayout.LayoutParams(
+        sourceCard.addView(subInput, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = dp(8) })
-
-        val actionRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(10), 0, dp(6))
-        }
+        ).apply { topMargin = dp(10); bottomMargin = dp(10) })
 
         findBtn = Button(this).apply {
-            text = "Автопоиск"
+            text = "Найти рабочие серверы"
             isAllCaps = false
-            textSize = 12.5f
+            stateListAnimator = null
+            textSize = 14f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
-            background = roundedBg("#1565C0", dp(8).toFloat())
+            background = roundedDrawable(colorBrownBtn, dp(10).toFloat())
             setOnClickListener {
                 savePrefs()
                 requestVpnAndRun(BypassVpnService.ACTION_RESCAN_AND_CONNECT)
             }
         }
-
-        nextBtn = Button(this).apply {
-            text = "Следующий"
-            isAllCaps = false
-            textSize = 12.5f
-            setTextColor(Color.WHITE)
-            background = roundedBg("#455A64", dp(8).toFloat())
-            setOnClickListener { switchToNextServer() }
-        }
-
-        listBtn = Button(this).apply {
-            isAllCaps = false
-            textSize = 12.5f
-            setTextColor(Color.WHITE)
-            background = roundedBg("#37474F", dp(8).toFloat())
-            setOnClickListener { showServerPickerDialog() }
-        }
-
-        actionRow.addView(findBtn, LinearLayout.LayoutParams(0, dp(42), 1.15f).apply { marginEnd = dp(4) })
-        actionRow.addView(nextBtn, LinearLayout.LayoutParams(0, dp(42), 0.95f).apply { marginStart = dp(4); marginEnd = dp(4) })
-        actionRow.addView(listBtn, LinearLayout.LayoutParams(0, dp(42), 1.25f).apply { marginStart = dp(4) })
-        root.addView(actionRow)
-
-        warpCheck = CheckBox(this).apply {
-            text = "Поток #1 ИИ: Cloudflare WARP поверх прокси (чистый IP для Gemini)"
-            isChecked = WarpManager.isWarpEnabled(this@MainActivity)
-            setTextColor(Color.parseColor("#FFCC80"))
-            textSize = 13f
-            setOnCheckedChangeListener { _, _ -> savePrefs() }
-        }
-        root.addView(warpCheck)
-
-        localDpiCheck = CheckBox(this).apply {
-            text = "Поток #2 YouTube: нативный ByeDPI (быстрое видео без нагрузки на прокси)"
-            isChecked = ServerScanner.isLocalDpiEnabled(this@MainActivity)
-            setTextColor(Color.parseColor("#81D4FA"))
-            textSize = 13f
-            setOnCheckedChangeListener { _, _ -> savePrefs() }
-        }
-        root.addView(localDpiCheck)
-
-        dpiProfileSpinner = Spinner(this).apply {
-            val adapter = ArrayAdapter(
-                this@MainActivity,
-                android.R.layout.simple_spinner_item,
-                LocalDpiProxy.PROFILE_NAMES
-            )
-            adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
-            this.adapter = adapter
-            setSelection(ServerScanner.getDpiProfileIndex(this@MainActivity).coerceIn(0, LocalDpiProxy.PROFILE_NAMES.lastIndex))
-            background = roundedBg("#25282C", dp(8).toFloat())
-            setPadding(dp(8), dp(6), dp(8), dp(6))
-            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-                override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                    (view as? TextView)?.setTextColor(Color.WHITE)
-                    savePrefs()
-                }
-                override fun onNothingSelected(parent: AdapterView<*>?) {}
-            }
-        }
-        root.addView(dpiProfileSpinner, LinearLayout.LayoutParams(
+        sourceCard.addView(findBtn, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
-            dp(42)
-        ).apply { topMargin = dp(4); bottomMargin = dp(4) })
+            dp(44)
+        ))
+        root.addView(sourceCard, cardParams())
 
-        tgDirectCheck = CheckBox(this).apply {
-            text = "Поток #3 Telegram: напрямую (выкл. = отдельный сервер #3)"
-            isChecked = ServerScanner.isTgDirectEnabled(this@MainActivity)
-            setTextColor(Color.parseColor("#CE93D8"))
-            textSize = 13f
-            setOnCheckedChangeListener { _, _ -> savePrefs() }
+        // Карточка настроек маршрутизации (только 3 нужных переключателя)
+        val settingsCard = createCard().apply {
+            setPadding(dp(16), dp(14), dp(16), dp(8))
         }
-        root.addView(tgDirectCheck)
+        settingsCard.addView(TextView(this).apply {
+            text = "МАРШРУТИЗАЦИЯ"
+            textSize = 11f
+            setTypeface(null, Typeface.BOLD)
+            letterSpacing = 0.08f
+            setTextColor(colorBrownMid)
+            setPadding(0, 0, 0, dp(6))
+        })
 
-        smartBypassCheck = CheckBox(this).apply {
-            text = "Разделение на 3 потока + FakeDNS (ИИ #1, YT #2, TG #3)"
-            isChecked = ServerScanner.isSmartBypassEnabled(this@MainActivity)
-            setTextColor(Color.parseColor("#A5D6A7"))
-            textSize = 13f
-            setOnCheckedChangeListener { _, _ -> savePrefs() }
-        }
-        root.addView(smartBypassCheck)
+        onlyTargetsSwitch = createStyledSwitch(
+            title = "Только YouTube, Meta и Telegram через VPN",
+            subtitle = "Остальные сайты работают напрямую на полной скорости",
+            checked = ServerScanner.isOnlyTargetsEnabled(this),
+            container = settingsCard
+        )
+        addDivider(settingsCard)
 
-        aiCountryCheck = CheckBox(this).apply {
-            text = "Фильтр под ИИ: исключить РФ, РБ, Китай, Иран и РФ-хостеров"
-            isChecked = ServerScanner.isAiFilterEnabled(this@MainActivity)
-            setTextColor(Color.parseColor("#E0E0E0"))
-            textSize = 13f
-            setOnCheckedChangeListener { _, _ -> savePrefs() }
-        }
-        root.addView(aiCountryCheck)
+        splitRuSwitch = createStyledSwitch(
+            title = "РФ (.ru), банки и Госуслуги напрямую",
+            subtitle = "Российские сервисы всегда идут без прокси",
+            checked = ServerScanner.isSplitRuEnabled(this),
+            container = settingsCard
+        )
+        addDivider(settingsCard)
 
-        splitRuCheck = CheckBox(this).apply {
-            text = "Поток #4 Direct: РФ (.ru), банки и Госуслуги напрямую"
-            isChecked = ServerScanner.isSplitRuEnabled(this@MainActivity)
-            setTextColor(Color.parseColor("#E0E0E0"))
-            textSize = 13f
-            setOnCheckedChangeListener { _, _ -> savePrefs() }
-        }
-        root.addView(splitRuCheck)
+        tgDirectSwitch = createStyledSwitch(
+            title = "Telegram напрямую",
+            subtitle = "Включайте, если ваш провайдер не ограничивает Telegram",
+            checked = ServerScanner.isTgDirectEnabled(this),
+            container = settingsCard
+        )
 
-        blockQuicCheck = CheckBox(this).apply {
-            text = "Блокировать QUIC для Google и YouTube (стабильный TCP)"
-            isChecked = ServerScanner.isBlockQuicEnabled(this@MainActivity)
-            setTextColor(Color.parseColor("#E0E0E0"))
-            textSize = 13f
-            setOnCheckedChangeListener { _, _ -> savePrefs() }
-        }
-        root.addView(blockQuicCheck)
+        root.addView(settingsCard, cardParams())
 
-        blockIpv6Check = CheckBox(this).apply {
-            text = "Блокировать утечки IPv6 (включать только на мобильной сети)"
-            isChecked = ServerScanner.isBlockIpv6Enabled(this@MainActivity)
-            setTextColor(Color.parseColor("#E0E0E0"))
-            textSize = 13f
-            setOnCheckedChangeListener { _, _ -> savePrefs() }
-        }
-        root.addView(blockIpv6Check)
-
+        // Блок журнала работы
         val logHeaderRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(10), 0, dp(6))
+            setPadding(dp(4), dp(4), dp(4), dp(8))
         }
-        val logTitle = TextView(this).apply {
-            text = "Лог работы:"
-            textSize = 13f
-            setTextColor(Color.parseColor("#AAAAAA"))
-        }
+        logHeaderRow.addView(TextView(this).apply {
+            text = "ЖУРНАЛ ПОДКЛЮЧЕНИЙ"
+            textSize = 11f
+            setTypeface(null, Typeface.BOLD)
+            letterSpacing = 0.08f
+            setTextColor(colorBrownMid)
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+
         val copyBtn = Button(this).apply {
-            text = "Копировать лог"
+            text = "Копировать"
             isAllCaps = false
+            stateListAnimator = null
             textSize = 12f
-            setTextColor(Color.WHITE)
-            background = roundedBg("#333333", dp(6).toFloat())
-            setPadding(dp(12), dp(4), dp(12), dp(4))
+            setTextColor(colorBrownDark)
+            background = roundedDrawable(colorSand, dp(8).toFloat(), colorBorder, dp(1))
+            setPadding(dp(12), 0, dp(12), 0)
             setOnClickListener {
                 val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                cm.setPrimaryClip(ClipData.newPlainText("VPN дяди Андрея Log", BypassVpnService.getDiagnosticsReport(this@MainActivity)))
-                Toast.makeText(this@MainActivity, "Лог скопирован", Toast.LENGTH_SHORT).show()
+                cm.setPrimaryClip(
+                    ClipData.newPlainText(
+                        "VPN Log",
+                        BypassVpnService.getDiagnosticsReport(this@MainActivity)
+                    )
+                )
+                Toast.makeText(this@MainActivity, "Журнал скопирован", Toast.LENGTH_SHORT).show()
             }
         }
-        logHeaderRow.addView(logTitle, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        logHeaderRow.addView(copyBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(34)))
+        logHeaderRow.addView(copyBtn, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            dp(32)
+        ))
         root.addView(logHeaderRow)
 
         logView = TextView(this).apply {
             text = BypassVpnService.getDiagnosticsReport(this@MainActivity)
-            setTextColor(Color.parseColor("#9CDCFE"))
+            setTextColor(colorConsoleText)
             typeface = Typeface.MONOSPACE
             textSize = 11f
-            setPadding(dp(10), dp(10), dp(10), dp(10))
+            setLineSpacing(dp(2).toFloat(), 1f)
+            setPadding(dp(12), dp(12), dp(12), dp(12))
         }
 
         logScroll = ScrollView(this).apply {
-            background = roundedBg("#0D0D0D", dp(8).toFloat())
+            background = roundedDrawable(colorConsoleBg, dp(12).toFloat())
             addView(logView)
         }
         root.addView(logScroll, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
-            dp(220)
+            dp(190)
         ))
 
         setContentView(outerScroll)
-        refreshSelectedLabel()
+        refreshSelectedCard()
         updateUi()
-
         handleTileAutoAction(intent)
     }
 
@@ -391,80 +384,122 @@ class MainActivity : AppCompatActivity() {
         requestVpnAndRun(autoAction)
     }
 
-    private fun switchToNextServer() {
-        workingNodes = ServerScanner.loadWorkingList(this)
-        if (workingNodes.size <= 1) {
-            savePrefs()
-            requestVpnAndRun(BypassVpnService.ACTION_RESCAN_AND_CONNECT)
+    private fun onMainToggleClicked() {
+        if (BypassVpnService.isRunning || BypassVpnService.isAutoSearching) {
+            stopVpnService()
             return
         }
-        val idx = workingNodes.indexOfFirst { it.node.rawUri == selectedTested?.node?.rawUri }
-        val nextIdx = if (idx >= 0) (idx + 1) % workingNodes.size else 0
-        val chosen = workingNodes[nextIdx]
-        selectedTested = chosen
-        ServerScanner.saveSelectedNode(this, chosen)
-        refreshSelectedLabel()
-        BypassVpnService.log("Переключение потока #1 на #${nextIdx + 1}: ${chosen.shortTitle()} (${chosen.pingMs} мс)")
-        requestVpnAndRun(BypassVpnService.ACTION_START, skipCheck = false)
+
+        savePrefs()
+        val input = subInput.text.toString().trim()
+        val isSingleKey = !input.contains('\n') && (
+            input.startsWith("vless://", true) ||
+                input.startsWith("trojan://", true) ||
+                input.startsWith("ss://", true)
+            )
+
+        if (isSingleKey) {
+            val parsed = VlessParser.parseVlessUri(input, isCuratedSource = true)
+            if (parsed != null) {
+                val manual = TestedNode(node = parsed, pingMs = -1L)
+                selectedTested = manual
+                ServerScanner.saveSelectedNode(this, manual)
+                refreshSelectedCard()
+                requestVpnAndRun(BypassVpnService.ACTION_START, skipCheck = true)
+            } else {
+                Toast.makeText(this, "Неверный формат ключа", Toast.LENGTH_SHORT).show()
+            }
+        } else if (selectedTested != null) {
+            requestVpnAndRun(BypassVpnService.ACTION_START, skipCheck = false)
+        } else {
+            requestVpnAndRun(BypassVpnService.ACTION_RESCAN_AND_CONNECT)
+        }
+    }
+
+    private fun switchServerByStep(step: Int) {
+        workingNodes = ServerScanner.loadWorkingList(this)
+        if (workingNodes.size <= 1) {
+            Toast.makeText(this, "В списке меньше двух серверов", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val currentIdx = workingNodes.indexOfFirst { it.node.rawUri == selectedTested?.node?.rawUri }
+        val nextIdx = if (currentIdx >= 0) {
+            (currentIdx + step + workingNodes.size) % workingNodes.size
+        } else {
+            0
+        }
+        selectAndConnectNode(workingNodes[nextIdx], nextIdx)
     }
 
     private fun showServerPickerDialog() {
         workingNodes = ServerScanner.loadWorkingList(this)
         if (workingNodes.isEmpty()) {
-            Toast.makeText(this, "Список пуст. Нажмите «Автопоиск»", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Список пуст. Нажмите «Найти рабочие серверы».", Toast.LENGTH_SHORT).show()
             return
         }
+
         val items = workingNodes.mapIndexed { idx, tested ->
             tested.listItemLabel(idx, tested.node.rawUri == selectedTested?.node?.rawUri)
         }.toTypedArray()
 
         AlertDialog.Builder(this)
-            .setTitle("Серверы (${workingNodes.size}) — #1 ИИ, #2 YT, #3 TG")
+            .setTitle("Выбор сервера (${workingNodes.size})")
             .setItems(items) { _, which ->
-                val chosen = workingNodes[which]
-                selectedTested = chosen
-                ServerScanner.saveSelectedNode(this, chosen)
-                refreshSelectedLabel()
-                BypassVpnService.log("Выбран поток #1 (${which + 1}): ${chosen.shortTitle()} (${chosen.pingMs} мс)")
-                requestVpnAndRun(BypassVpnService.ACTION_START, skipCheck = false)
+                selectAndConnectNode(workingNodes[which], which)
             }
             .setNegativeButton("Закрыть", null)
             .show()
     }
 
-    private fun refreshSelectedLabel() {
+    private fun selectAndConnectNode(chosen: TestedNode, index: Int) {
+        selectedTested = chosen
+        ServerScanner.saveSelectedNode(this, chosen)
+        refreshSelectedCard()
+        BypassVpnService.log("Выбран сервер #${index + 1}: ${chosen.shortTitle()}")
+        savePrefs()
+        requestVpnAndRun(BypassVpnService.ACTION_START, skipCheck = false)
+    }
+
+    private fun refreshSelectedCard() {
         val current = selectedTested
         val idx = workingNodes.indexOfFirst { it.node.rawUri == current?.node?.rawUri }
-        selectedServerView.text = if (current == null) {
-            "Сервер не выбран. Нажмите «Автопоиск»."
+
+        if (current == null) {
+            serverNameView.text = "Сервер не выбран"
+            serverMetaView.text = "Нажмите «Найти рабочие серверы» или вставьте ключ"
+            badgesRow.visibility = View.GONE
         } else {
-            val poolStr = if (idx >= 0 && workingNodes.isNotEmpty()) " [${idx + 1}/${workingNodes.size}]" else ""
-            val pingStr = if (current.pingMs >= 0) " • ${current.pingMs} мс" else ""
-            val cc = if (current.countryCode.isNotBlank()) "[${current.countryCode}] " else ""
-            "Поток #1 (ИИ)$poolStr: $cc${current.node.name}\n" +
-                "${current.capabilitiesTag()}${current.speedLabel()} • ${current.node.protocol}/${current.node.security}/${current.node.network}$pingStr"
+            val pos = if (idx >= 0 && workingNodes.isNotEmpty()) "[${idx + 1}/${workingNodes.size}] " else ""
+            serverNameView.text = "$pos${current.node.name}"
+
+            val metrics = mutableListOf<String>()
+            metrics.add("${current.node.protocol.uppercase()}/${current.node.security}")
+            if (current.pingMs > 0) metrics.add("${current.pingMs} мс")
+            val sp = current.speedLabel()
+            if (sp.isNotEmpty()) metrics.add(sp)
+            serverMetaView.text = metrics.joinToString("  •  ")
+
+            badgesRow.removeAllViews()
+            badgesRow.visibility = View.VISIBLE
+            badgesRow.addView(createServiceBadge("YouTube", current.ytOk))
+            badgesRow.addView(createServiceBadge("Meta", current.metaOk))
+            badgesRow.addView(createServiceBadge("Telegram", current.tgOk))
         }
-        val gemCount = workingNodes.count { it.hasGeminiAccess }
-        listBtn.text = if (workingNodes.isNotEmpty()) {
-            "Список (${workingNodes.size} | Gem:$gemCount)"
-        } else {
-            "Список (0)"
-        }
-        nextBtn.isEnabled = workingNodes.size > 1 && !BypassVpnService.isAutoSearching
+
+        listBtn.text = "Список (${workingNodes.size})"
+        val canStep = workingNodes.size > 1 && !BypassVpnService.isAutoSearching
+        prevBtn.isEnabled = canStep
+        nextBtn.isEnabled = canStep
+        prevBtn.alpha = if (canStep) 1f else 0.45f
+        nextBtn.alpha = if (canStep) 1f else 0.45f
     }
 
     private fun savePrefs() {
         getSharedPreferences(ServerScanner.PREFS_NAME, MODE_PRIVATE).edit()
             .putString("sub_url", subInput.text.toString().trim())
-            .putBoolean("use_cf_warp", warpCheck.isChecked)
-            .putBoolean("local_dpi", localDpiCheck.isChecked)
-            .putInt("dpi_profile", dpiProfileSpinner.selectedItemPosition.coerceAtLeast(0))
-            .putBoolean("tg_direct", tgDirectCheck.isChecked)
-            .putBoolean("smart_bypass", smartBypassCheck.isChecked)
-            .putBoolean("ai_country_filter", aiCountryCheck.isChecked)
-            .putBoolean("split_ru", splitRuCheck.isChecked)
-            .putBoolean("block_quic", blockQuicCheck.isChecked)
-            .putBoolean("block_ipv6", blockIpv6Check.isChecked)
+            .putBoolean("only_targets", onlyTargetsSwitch.isChecked)
+            .putBoolean("split_ru", splitRuSwitch.isChecked)
+            .putBoolean("tg_direct", tgDirectSwitch.isChecked)
             .apply()
     }
 
@@ -478,7 +513,7 @@ class MainActivity : AppCompatActivity() {
             runOnUiThread {
                 workingNodes = ServerScanner.loadWorkingList(this)
                 selectedTested = ServerScanner.loadSelectedNode(this)
-                refreshSelectedLabel()
+                refreshSelectedCard()
                 updateUi()
             }
         }
@@ -490,21 +525,18 @@ class MainActivity : AppCompatActivity() {
         }
         ServerScanner.onProgressListener = { progress ->
             runOnUiThread {
-                if (progress.isNotBlank()) {
-                    findBtn.text = progress
-                } else {
-                    findBtn.text = "Автопоиск"
-                }
+                findBtn.text = if (progress.isNotBlank()) progress else "Найти рабочие серверы"
             }
         }
         ServerScanner.onListUpdatedListener = { updated ->
             runOnUiThread {
                 workingNodes = updated.toMutableList()
                 selectedTested = ServerScanner.loadSelectedNode(this)
-                refreshSelectedLabel()
+                refreshSelectedCard()
             }
         }
-        refreshSelectedLabel()
+
+        refreshSelectedCard()
         updateUi()
     }
 
@@ -551,7 +583,6 @@ class MainActivity : AppCompatActivity() {
             action = BypassVpnService.ACTION_START
             putExtra(BypassVpnService.EXTRA_VLESS_URI, tested.node.rawUri)
             putExtra(BypassVpnService.EXTRA_SKIP_CHECK, skipCheck)
-            putExtra(BypassVpnService.EXTRA_BLOCK_IPV6, blockIpv6Check.isChecked)
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             startForegroundService(intent)
@@ -561,10 +592,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun stopVpnService() {
-        val intent = Intent(this, BypassVpnService::class.java).apply {
+        startService(Intent(this, BypassVpnService::class.java).apply {
             action = BypassVpnService.ACTION_STOP
-        }
-        startService(intent)
+        })
     }
 
     private fun updateUi() {
@@ -573,69 +603,168 @@ class MainActivity : AppCompatActivity() {
 
         when {
             searching -> {
-                statusView.text = "● ${BypassVpnService.searchStatusText.ifBlank { "поиск и проверка..." }}"
-                statusView.setTextColor(Color.parseColor("#FFB74D"))
-                toggleBtn.text = "ОТМЕНИТЬ"
-                toggleBtn.background = roundedBg("#E65100", dp(12).toFloat())
+                statusPill.text = "● Подбор..."
+                statusPill.setTextColor(colorSearchOchre)
+                statusPill.background = roundedDrawable(Color.parseColor("#F8EFE2"), dp(20).toFloat())
+                toggleBtn.text = "Отменить"
+                toggleBtn.background = roundedDrawable(colorSearchOchre, dp(14).toFloat())
                 findBtn.isEnabled = false
-                nextBtn.isEnabled = false
+                findBtn.alpha = 0.6f
             }
             running -> {
-                val srv = BypassVpnService.activeServerName.ifBlank { selectedTested?.shortTitle().orEmpty() }
-                statusView.text = "● Подключено: $srv"
-                statusView.setTextColor(Color.parseColor("#4CAF50"))
-                toggleBtn.text = "ОСТАНОВИТЬ VPN"
-                toggleBtn.background = roundedBg("#C62828", dp(12).toFloat())
+                statusPill.text = "● Подключено"
+                statusPill.setTextColor(colorGreenText)
+                statusPill.background = roundedDrawable(colorGreenSoft, dp(20).toFloat())
+                toggleBtn.text = "Отключить VPN"
+                toggleBtn.background = roundedDrawable(colorStopTerracotta, dp(14).toFloat())
                 findBtn.isEnabled = true
-                findBtn.text = "Автопоиск"
-                nextBtn.isEnabled = workingNodes.size > 1
+                findBtn.alpha = 1f
+                findBtn.text = "Найти рабочие серверы"
             }
             else -> {
-                statusView.text = "○ Отключено"
-                statusView.setTextColor(Color.parseColor("#9E9E9E"))
-                toggleBtn.text = "ЗАПУСТИТЬ VPN"
-                toggleBtn.background = roundedBg("#2E7D32", dp(12).toFloat())
+                statusPill.text = "○ Отключено"
+                statusPill.setTextColor(colorBrownMid)
+                statusPill.background = roundedDrawable(colorSand, dp(20).toFloat())
+                toggleBtn.text = "Подключить VPN"
+                toggleBtn.background = roundedDrawable(colorGreenPrimary, dp(14).toFloat())
                 findBtn.isEnabled = true
-                findBtn.text = "Автопоиск"
-                nextBtn.isEnabled = workingNodes.size > 1
+                findBtn.alpha = 1f
+                findBtn.text = "Найти рабочие серверы"
             }
         }
-        toggleBtn.gravity = Gravity.CENTER
+
         val editable = !running && !searching
-        warpCheck.isEnabled = editable
-        localDpiCheck.isEnabled = editable
-        dpiProfileSpinner.isEnabled = editable
-        tgDirectCheck.isEnabled = editable
-        smartBypassCheck.isEnabled = editable
-        splitRuCheck.isEnabled = editable
-        blockQuicCheck.isEnabled = editable
-        blockIpv6Check.isEnabled = editable
+        onlyTargetsSwitch.isEnabled = editable
+        splitRuSwitch.isEnabled = editable
+        tgDirectSwitch.isEnabled = editable
+        refreshSelectedCard()
     }
 
-    private fun sectionLabel(text: String): TextView = TextView(this).apply {
-        this.text = text
-        textSize = 13f
-        setTextColor(Color.parseColor("#AAAAAA"))
-        setPadding(0, dp(14), 0, dp(6))
+    private fun createCard(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        background = roundedDrawable(colorCard, dp(16).toFloat(), colorBorder, dp(1))
+        elevation = dp(1).toFloat()
+    }
+
+    private fun cardParams(): LinearLayout.LayoutParams = LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams.MATCH_PARENT,
+        LinearLayout.LayoutParams.WRAP_CONTENT
+    ).apply { bottomMargin = dp(14) }
+
+    private fun createSecondaryButton(label: String, onClick: () -> Unit): Button = Button(this).apply {
+        text = label
+        isAllCaps = false
+        stateListAnimator = null
+        textSize = 12.5f
+        setTypeface(null, Typeface.BOLD)
+        setTextColor(colorBrownDark)
+        background = roundedDrawable(colorSand, dp(10).toFloat(), colorBorder, dp(1))
+        setPadding(dp(6), 0, dp(6), 0)
+        setOnClickListener { onClick() }
+    }
+
+    private fun createServiceBadge(name: String, active: Boolean): TextView = TextView(this).apply {
+        text = if (active) "✓ $name" else "• $name"
+        textSize = 11.5f
+        setTypeface(null, if (active) Typeface.BOLD else Typeface.NORMAL)
+        setTextColor(if (active) colorGreenText else colorBrownMid)
+        background = roundedDrawable(
+            fill = if (active) colorGreenSoft else colorSand,
+            radius = dp(8).toFloat()
+        )
+        setPadding(dp(10), dp(4), dp(10), dp(4))
+        layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { marginEnd = dp(6) }
     }
 
     private fun createChip(label: String, onClick: () -> Unit): Button = Button(this).apply {
         text = label
         isAllCaps = false
+        stateListAnimator = null
         textSize = 12f
-        setTextColor(Color.WHITE)
-        background = roundedBg("#262626", dp(8).toFloat())
-        setPadding(dp(12), dp(6), dp(12), dp(6))
+        setTextColor(colorBrownDark)
+        background = roundedDrawable(colorSand, dp(20).toFloat(), colorBorder, dp(1))
+        setPadding(dp(14), dp(4), dp(14), dp(4))
         layoutParams = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT
+            dp(34)
         ).apply { marginEnd = dp(8) }
         setOnClickListener { onClick() }
     }
 
-    private fun roundedBg(hex: String, radius: Float): GradientDrawable = GradientDrawable().apply {
-        setColor(Color.parseColor(hex))
+    private fun createStyledSwitch(
+        title: String,
+        subtitle: String,
+        checked: Boolean,
+        container: LinearLayout
+    ): SwitchCompat {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(10), 0, dp(10))
+        }
+        val textCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        textCol.addView(TextView(this).apply {
+            text = title
+            textSize = 13.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(colorBrownDark)
+        })
+        textCol.addView(TextView(this).apply {
+            text = subtitle
+            textSize = 11.5f
+            setTextColor(colorBrownMid)
+            setPadding(0, dp(2), dp(8), 0)
+        })
+
+        val thumbColors = ColorStateList(
+            arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+            intArrayOf(colorGreenPrimary, Color.WHITE)
+        )
+        val trackColors = ColorStateList(
+            arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+            intArrayOf(Color.parseColor("#A7C4AD"), colorBorder)
+        )
+
+        val sw = SwitchCompat(this).apply {
+            isChecked = checked
+            thumbTintList = thumbColors
+            trackTintList = trackColors
+            setOnCheckedChangeListener { _, _ -> savePrefs() }
+        }
+
+        row.addView(textCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(sw, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ))
+        container.addView(row)
+        return sw
+    }
+
+    private fun addDivider(container: LinearLayout) {
+        container.addView(View(this).apply {
+            setBackgroundColor(colorBorder)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(1)
+            )
+        })
+    }
+
+    private fun roundedDrawable(
+        fill: Int,
+        radius: Float,
+        strokeColor: Int = Color.TRANSPARENT,
+        strokeWidth: Int = 0
+    ): GradientDrawable = GradientDrawable().apply {
+        setColor(fill)
         cornerRadius = radius
+        if (strokeWidth > 0) setStroke(strokeWidth, strokeColor)
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
